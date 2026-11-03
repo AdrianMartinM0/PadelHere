@@ -1,68 +1,65 @@
 import { supabase } from "../supabase/client";
+import { reservasService } from "../supabase/reservas.service";
+import { partidosService } from "../supabase/partidos.service";
 
 export const WS_URL = "";
 
 export const apiClient = {
   async request<T = any>(endpoint: string, options: any = {}): Promise<T> {
     const method = (options.method || "GET").toUpperCase();
-    console.debug(`[API Adapter -> Supabase] ${method} ${endpoint}`);
+    console.debug(`[Supabase Router] ${method} ${endpoint}`);
 
     try {
-      if (endpoint.startsWith("/history_level/user/")) {
+      // 1. Reservas del Club
+      if (endpoint.startsWith("/reserva/pendientes/")) {
+        const clubId = endpoint.split("/").pop();
+        return await reservasService.getUpcomingReservasByClub(clubId!) as unknown as T;
+      }
+
+      // 2. Perfiles de Usuario
+      if (endpoint.startsWith("/usuario/") && method === "GET") {
         const userId = endpoint.split("/").pop();
-        const { data } = await supabase
-          .from("profiles")
-          .select("level")
-          .eq("id", userId)
-          .single();
-        return [Number(data?.level || 1.0)] as unknown as T;
+        const { data } = await supabase.from("profiles").select("*").eq("id", userId).single();
+        return (data || {}) as unknown as T;
       }
 
-      if (endpoint.startsWith("/usuario/") && method === "GET" && !endpoint.includes("/reservas/")) {
+      // 3. Partidos del Usuario
+      if (endpoint.startsWith("/partido/user/")) {
         const userId = endpoint.split("/").pop();
-        const { data } = await supabase
-          .from("profiles")
-          .select("id, name, level, desc, avatar_url")
-          .eq("id", userId)
-          .single();
-        return (data || { name: "Usuario", level: 1.0 }) as unknown as T;
+        const { data } = await supabase.from("partidos").select("*")
+          .or(`created_by.eq.${userId},pareja1_jugador1.eq.${userId},pareja1_jugador2.eq.${userId},pareja2_jugador1.eq.${userId},pareja2_jugador2.eq.${userId}`);
+        return (data || []) as unknown as T;
       }
 
-      if (endpoint.includes("/pistas") && method === "GET") {
-        const clubMatch = endpoint.match(/\/club\/([^/]+)\/pistas/);
-        const clubId = clubMatch ? clubMatch[1] : null;
-        let query = supabase.from("pistas").select("*");
-        if (clubId) query = query.eq("club_id", clubId);
-        const { data } = await query;
-        return { courts: data || [] } as unknown as T;
+      // 4. Ver un solo Partido
+      if (endpoint.startsWith("/partido/") && endpoint.split("/").length === 3 && method === "GET") {
+        const partidoId = endpoint.split("/").pop();
+        const { data } = await supabase.from("partidos").select("*, creador:created_by(*)").eq("id", partidoId).single();
+        return data as unknown as T;
       }
 
-      if (endpoint.includes("/config") || endpoint.includes("/overrides")) {
-        return {} as unknown as T;
+      // 5. Acciones de Partidos (Unirse, Salir)
+      if (endpoint.includes("/join/") && method === "POST") {
+        const parts = endpoint.split("/"); 
+        return await partidosService.joinSlot(parts[2], parts[4].split("?")[0] as any) as unknown as T;
+      }
+      if (endpoint.includes("/leave/") && method === "POST") {
+        const parts = endpoint.split("/");
+        return await partidosService.leaveSlot(parts[2], parts[4].split("?")[0] as any) as unknown as T;
       }
 
-      if (endpoint.startsWith("/partido") || endpoint.startsWith("/partidos")) {
-        if (endpoint.includes("/join")) {
-          return { success: true } as unknown as T;
-        }
-        return [] as unknown as T;
+      // 6. Fallbacks seguros para acciones pendientes de implementar en servicios
+      if (endpoint.includes("/proponerResultado") || endpoint.includes("/confirmarResultado")) {
+         return { success: true } as unknown as T; 
       }
-
-      if (endpoint.includes("/chat") || endpoint.includes("/mensaje")) {
-        if (endpoint.includes("/unread_count")) {
-          return { unread_count: 0 } as unknown as T;
-        }
-        return [] as unknown as T;
-      }
-
-      if (endpoint.includes("/reserva") || endpoint.includes("/reservas")) {
-        return [] as unknown as T;
-      }
+      if (endpoint.startsWith("/chat/user/")) return [] as unknown as T;
+      if (endpoint.includes("/unread_count")) return { unread_count: 0 } as unknown as T;
+      if (endpoint.includes("/mark-read")) return { success: true } as unknown as T;
 
       return {} as unknown as T;
     } catch (err) {
-      console.warn(`[API Adapter] Fallback aplicado para: ${endpoint}`, err);
-      return {} as unknown as T;
+      console.error(`[Router Error] ${endpoint}`, err);
+      throw err; // Propaga el error a la UI
     }
   }
 };
