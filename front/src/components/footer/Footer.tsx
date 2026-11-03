@@ -17,7 +17,7 @@ const Footer = () => {
           support@padelhere.com
         </p>
         <p>
-          © 2025 <span className="font-bold text-blue-700 dark:text-blue-300">PadelHere</span>. Todos los derechos reservados.
+          © 2026 <span className="font-bold text-blue-700 dark:text-blue-300">PadelHere</span>. Todos los derechos reservados.
         </p>
       </div>
     </footer>

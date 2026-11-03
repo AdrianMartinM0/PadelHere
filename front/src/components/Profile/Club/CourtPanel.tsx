@@ -1,14 +1,12 @@
-import ConfigPanel from "./ConfigPanel";
-import Legend from "./Legend";
-import TimeRuler from "./TimeRuler";
-import DayRow from "./DayRow";
-import { toMinutes, toTimeStr } from "./PistasUtils";
+import { pistasService } from "../../../services/pistasService";
 import { useContext, useState } from "react";
-import { Trash2 } from "lucide-react";
+import ConfigPanel from "./ConfigPanel";
+import { getBlocks, Block, toTimeStr, toMinutes } from "./PistasUtils";
+import { ChevronLeft, ChevronRight, User, Dumbbell, Calendar, PlusCircle } from "lucide-react";
 import { AuthContext } from "../../../context/AuthContext";
 import { Reserva } from "../../../components/principales/Reservas";
 
-const weekDays = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+const weekDayNames = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
 export type DayConfig = {
   open: string;
@@ -17,27 +15,9 @@ export type DayConfig = {
   hasBreak: boolean;
   break: { from: string; to: string };
   trainings?: { from: string; duration: number }[];
+  pricePerPerson?: number;
+  holidayName?: string;
 };
-
-
-function getWeekDays(weekIndex: number) {
-  const now = new Date();
-  const currentDay = now.getDay();
-  // Ajuste al lunes de la semana actual
-  const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + diffToMonday + weekIndex * 7);
-
-  const days: { label: string; date: string }[] = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    const dayName = weekDays[d.getDay()];
-    const dateStr = d.toISOString().split("T")[0];
-    days.push({ label: `${dayName} ${d.getDate()}`, date: dateStr });
-  }
-  return days;
-}
 
 export type Training = {
   day: string;
@@ -49,8 +29,41 @@ export type CourtConfig = {
   overrides?: { [date: string]: DayConfig };
   trainings: Training[];
   pistaPricePerPerson?: number;
-  pricePerPerson?: number; // Añadido para soportar ambos nombres
+  pricePerPerson?: number;
 };
+
+function getWeekDays(weekIndex: number) {
+  const now = new Date();
+  const currentDay = now.getDay();
+  const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + diffToMonday + weekIndex * 7);
+
+  const days: { label: string; dayName: string; date: string; displayDay: number; monthName: string }[] = [];
+  const monthNames = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const dayName = weekDayNames[d.getDay()];
+    const dateStr = d.toISOString().split("T")[0];
+    days.push({
+      label: dayName,
+      dayName: dayName,
+      date: dateStr,
+      displayDay: d.getDate(),
+      monthName: monthNames[d.getMonth()]
+    });
+  }
+  return days;
+}
+
+function isPastBlock(date: string, fromMin: number) {
+  const now = new Date();
+  const [year, month, day] = date.split("-").map(Number);
+  const blockStart = new Date(year, month - 1, day, Math.floor(fromMin / 60), fromMin % 60, 0, 0);
+  return now >= blockStart;
+}
 
 export default function CourtPanel({
   court,
@@ -63,306 +76,351 @@ export default function CourtPanel({
   globalOverrides,
   saveGlobalOverride,
   deleteGlobalOverride,
+  onCancelReserva,
 }: {
-  court: { id: string; name: string; desc?: string } | undefined,
-  globalDays: { [day: string]: DayConfig },
-  setGlobalDays: (days: { [day: string]: DayConfig }) => void,
-  config: CourtConfig,
-  setConfig: (cfg: CourtConfig) => void,
-  reservas: Reserva[],
-  onReserve: (day: string, from: number, to: number) => void,
-  globalOverrides?: { [date: string]: DayConfig },
-  saveGlobalOverride?: (date: string, override: DayConfig) => void,
-  deleteGlobalOverride?: (date: string) => void,
+  court: { id: string; name: string; desc?: string } | undefined;
+  globalDays: { [day: string]: DayConfig };
+  setGlobalDays: (days: { [day: string]: DayConfig }) => void;
+  config: CourtConfig;
+  setConfig: (cfg: CourtConfig) => void;
+  reservas: Reserva[];
+  onReserve: (day: string, from: number, to: number) => void;
+  globalOverrides?: { [date: string]: DayConfig };
+  saveGlobalOverride?: (date: string, override: DayConfig) => void;
+  deleteGlobalOverride?: (date: string) => void;
+  onCancelReserva?: (id: string) => void;
 }) {
-  const { userType } = useContext(AuthContext)!;
+  const { clubData } = useContext(AuthContext)!;
   const [weekIndex, setWeekIndex] = useState(0);
-  const weekDaysToShow = getWeekDays(weekIndex);
-  const [overrideEdit, setOverrideEdit] = useState<{
-    show: boolean;
-    date: string;
-    dayConfig?: DayConfig;
-  }>({ show: false, date: "" });
+  const [activeReservationModal, setActiveReservationModal] = useState<Reserva | null>(null);
+
   if (!court) return null;
 
-  // Busca el primer día no cerrado, prioridad: override global > override pista > globalDays
-  let firstConfig: DayConfig | null = null;
-  for (let i = 0; i < weekDaysToShow.length; i++) {
-    const dateISO = weekDaysToShow[i].date;
-    const jsDayIdx = new Date(dateISO).getDay();
-    const dayName = weekDays[jsDayIdx];
-    const dayConfig =
-      globalOverrides?.[dateISO] ??
-      config.overrides?.[dateISO] ??
-      globalDays[dayName];
-    if (dayConfig && !dayConfig.closed) {
-      firstConfig = dayConfig;
-      break;
-    }
-  }
-  if (!firstConfig) firstConfig = globalDays["Lunes"];
-  const minStart = toMinutes(firstConfig.open);
-  let maxEnd = toMinutes(firstConfig.close);
-  if (maxEnd <= minStart) maxEnd += 24 * 60;
+  const weekDaysToShow = getWeekDays(weekIndex);
+  const firstDay = weekDaysToShow[0];
+  const lastDay = weekDaysToShow[6];
 
-  // Handler para guardar override global
-  function handleSaveGlobalOverride(date: string, override: DayConfig) {
-    if (saveGlobalOverride) saveGlobalOverride(date, override);
-    setOverrideEdit({ show: false, date: "" });
+  let minHourMin = 8 * 60;
+  let maxHourMin = 23 * 60;
+
+  Object.values(globalDays).forEach(d => {
+    if (d.open) minHourMin = Math.min(minHourMin, toMinutes(d.open));
+    if (d.close) maxHourMin = Math.max(maxHourMin, toMinutes(d.close));
+  });
+
+  const totalMinutesSpan = Math.max(60, maxHourMin - minHourMin);
+
+  const hourMarkers: number[] = [];
+  const startHour = Math.floor(minHourMin / 60);
+  const endHour = Math.ceil(maxHourMin / 60);
+  for (let h = startHour; h <= endHour; h += 2) {
+    hourMarkers.push(h * 60);
   }
 
-  // Overrides de pista y globales
-  const allOverrides: { [date: string]: { conf: DayConfig; type: "pista" | "global" } } = {
-    ...(globalOverrides
-      ? Object.fromEntries(
-        Object.entries(globalOverrides).map(([date, conf]) => [date, { conf, type: "global" as const }])
-      )
-      : {}),
-    ...(config.overrides
-      ? Object.fromEntries(
-        Object.entries(config.overrides).map(([date, conf]) => [date, { conf, type: "pista" as const }])
-      )
-      : {}),
+  const getReservaForBlock = (date: string, block: Block) => {
+    if (!reservas) return null;
+    return reservas.find(
+      r =>
+        r.day === date &&
+        (typeof r.from === "number" ? r.from : parseInt(r.from, 10)) === block.from &&
+        (typeof r.to === "number" ? r.to : parseInt(r.to, 10)) === block.to
+    );
   };
 
-  // ----------- MOSTRAR PRECIO POR PERSONA PARA EL USUARIO (Fuera de ConfigPanel) -----------
-  // Ahora soporta ambos nombres de campo
-  const pistaPrice = config.pricePerPerson ?? config.pistaPricePerPerson;
-  // -----------------------------------------------------------------------------------------
-
   return (
-    <>
-      <p className="mb-6 text-sm text-gray-600 dark:text-gray-300">{court.desc}</p>
+    <div className="space-y-6">
+      {/* 1. CONFIGURADOR SUPERIOR */}
+      <ConfigPanel
+        globalDays={globalDays}
+        setGlobalDays={setGlobalDays}
+        cfg={config}
+        setCfg={async (newCfg) => {
+          setConfig(newCfg);
+          if (court?.id) {
+            console.log("Guardando precio/entrenamientos en pista:", court.id, newCfg);
+            await pistasService.updateCourtConfig(court.id, newCfg);
+          }
+        }}
+        saveGlobalOverride={saveGlobalOverride}
+        deleteGlobalOverride={deleteGlobalOverride}
+        globalOverrides={globalOverrides}
+        clubLocation={clubData?.direccion || clubData?.ciudad || ""}
+      />
 
-      {/* Mostrar precio SOLO si está definido y fuera del panel de configuración */}
-      <div className="mb-6">
-        <span className="inline-block px-4 py-2 rounded bg-blue-50 border border-blue-300 text-blue-700 dark:bg-blue-950 dark:border-blue-400 dark:text-blue-200 font-semibold">
-          Precio por persona:{" "}
-          <span className="font-bold">
-            {typeof pistaPrice === "number" && !isNaN(pistaPrice)
-              ? `${pistaPrice}€`
-              : "Por definir"}
-          </span>
-        </span>
-      </div>
-
-      {userType === "club" && (
-        <ConfigPanel
-          globalDays={globalDays}
-          setGlobalDays={setGlobalDays}
-          cfg={config}
-          setCfg={setConfig}
-          saveGlobalOverride={saveGlobalOverride}
-        />)}
-      <Legend />
-
-      {/* Lista de excepciones combinando globales y pista */}
-      {userType === "club" && (
-        <div className="mb-6">
-          <span className="font-semibold dark:text-gray-200">Excepciones activas por fecha (verde = global, azul = solo esta pista):</span>
-          <ul className="mb-2 flex gap-2 mt-2 flex-wrap">
-            {Object.entries(allOverrides)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([date, { conf, type }]) =>
-                <li key={date} className={`flex gap-3 items-center text-xs border px-2 rounded-xl 
-                  ${type === "global"
-                    ? "border-green-400 bg-green-50 dark:bg-green-950 dark:border-green-700 dark:text-green-200"
-                    : "border-blue-400 bg-blue-50 dark:bg-blue-950 dark:border-blue-400 dark:text-blue-200"
-                  }`}>
-                  {date}: {conf.closed ? <span className="text-red-500 dark:text-red-400">Cerrado</span> : `${conf.open} - ${conf.close}`}
-                  <span className={type === "global" ? "text-green-600 dark:text-green-400 font-bold" : "text-blue-600 dark:text-blue-400 font-bold"}>{type === "global" ? "Global" : "Pista"}</span>
-                  {type === "pista" && (
-                    <>
-                      <button className="text-red-500 dark:text-red-400" onClick={() => {
-                        const rest = Object.fromEntries(Object.entries(config.overrides || {}).filter(([d]) => d !== date));
-                        setConfig({ ...config, overrides: rest, trainings: config.trainings });
-                      }} title="Eliminar excepción de pista"><Trash2 className="w-4" /></button>
-                    </>
-                  )}
-                  {type === "global" && deleteGlobalOverride && (
-                    <button className="text-red-500 dark:text-red-400" onClick={() => deleteGlobalOverride(date)} title="Eliminar excepción global"><Trash2 className="w-4" /></button>
-                  )}
-                </li>
-              )}
-          </ul>
-        </div>
-      )}
-
-      <div className="flex flex-col sm:flex-row items-center justify-between mb-2 px-2 gap-2">
-        <button
-          className="text-lg px-2 py-1 rounded border bg-gray-100 border-gray-300 text-gray-800 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-100 disabled:opacity-40 transition-colors"
-          onClick={() => setWeekIndex(w => Math.max(0, w - 1))}
-          disabled={weekIndex === 0}
-        >← Semana actual</button>
-        <span className="font-medium text-blue-700 dark:text-blue-300">
-          {weekIndex === 0 ? "Semana actual" : "Semana siguiente"}
-        </span>
-        <button
-          className="text-lg px-2 py-1 rounded border bg-gray-100 border-gray-300 text-gray-800 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-100 disabled:opacity-40 transition-colors"
-          onClick={() => setWeekIndex(w => Math.min(1, w + 1))}
-          disabled={weekIndex === 1}
-        >Semana siguiente →</button>
-      </div>
-
-      <div className="bg-white dark:bg-gray-900 rounded shadow border border-gray-200 dark:border-gray-700 p-2 sm:p-4 overflow-x-auto">
-        <TimeRuler from={firstConfig.open} to={toTimeStr(maxEnd)} />
-        <div className="space-y-2">
-          {weekDaysToShow.map(({ label, date }) => {
-            const jsDayIdx = new Date(date).getDay();
-            const dayName = weekDays[jsDayIdx];
-            const dayConfig: DayConfig =
-              globalOverrides?.[date] ??
-              config.overrides?.[date] ??
-              globalDays[dayName];
-
-            const trainingsForDay =
-              (dayConfig.trainings && dayConfig.trainings.length > 0)
-                ? dayConfig.trainings
-                : (config.trainings || []).filter((tr: Training) => tr.day === dayName);
-
-            return (
-              <div key={date} className="relative">
-                <DayRow
-                  dayLabel={label}
-                  date={date}
-                  config={dayConfig}
-                  trainings={trainingsForDay.map((t: any) => ({ ...t, day: t.day ?? dayName }))}
-                  reservas={reservas}
-                  minStart={toMinutes(dayConfig.open)}
-                  maxEnd={toMinutes(dayConfig.close)}
-                  closed={dayConfig.closed}
-                  onReserve={onReserve}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {overrideEdit.show && (
-        <OverrideGlobalModal
-          date={overrideEdit.date}
-          initialConfig={overrideEdit.dayConfig}
-          onSave={handleSaveGlobalOverride}
-          onClose={() => setOverrideEdit({ show: false, date: "" })}
-        />
-      )}
-    </>
-  );
-}
-
-function OverrideGlobalModal({
-  date,
-  initialConfig,
-  onSave,
-  onClose,
-}: {
-  date: string;
-  initialConfig?: DayConfig;
-  onSave: (date: string, config: DayConfig) => void;
-  onClose: () => void;
-}) {
-  const [form, setForm] = useState<DayConfig>(
-    initialConfig || {
-      open: "08:00",
-      close: "23:00",
-      closed: false,
-      hasBreak: false,
-      break: { from: "", to: "" },
-    }
-  );
-  return (
-    <div className="fixed inset-0 flex justify-center items-center bg-black/40 z-50 px-2">
-      <div className="bg-white dark:bg-gray-900 p-6 rounded shadow max-w-[380px] w-full">
-        <h2 className="text-lg font-semibold mb-2 dark:text-gray-100">
-          {initialConfig ? "Editar excepción global" : "Crear excepción global"}
-        </h2>
-        <div className="mb-2 text-sm text-gray-700 dark:text-gray-300">Fecha: {date}</div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSave(date, form);
-          }}
-        >
-          <div className="mb-2">
-            <label className="block mb-1 dark:text-gray-200">¿Cerrado?</label>
-            <input
-              type="checkbox"
-              checked={form.closed}
-              onChange={e => setForm((f: DayConfig) => ({ ...f, closed: e.target.checked }))}
-            />
+      {/* 2. TIMELINE HORIZONTAL */}
+      <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-5 sm:p-6 shadow-sm space-y-5">
+        
+        {/* CABECERA & SEMANAS */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/5">
+          <div className="flex items-center gap-2.5">
+            <Calendar className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Ocupación y Horarios: {court.name}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Haz clic en una franja libre para registrar una reserva manual como club.
+              </p>
+            </div>
           </div>
-          {!form.closed && (
-            <>
-              <div className="mb-2">
-                <label className="block mb-1 dark:text-gray-200">Hora apertura</label>
-                <input
-                  type="time"
-                  value={form.open}
-                  onChange={e => setForm((f: DayConfig) => ({ ...f, open: e.target.value }))}
-                  className="border px-2 py-1 rounded text-gray-800 dark:bg-gray-800 dark:text-gray-100 dark:border-gray-600 w-full"
-                  required
-                />
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setWeekIndex(prev => prev - 1)}
+              className="p-1.5 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+              title="Semana anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/5">
+              {firstDay.displayDay} {firstDay.monthName} — {lastDay.displayDay} {lastDay.monthName}
+            </span>
+
+            <button
+              onClick={() => setWeekIndex(prev => prev + 1)}
+              className="p-1.5 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+              title="Semana siguiente"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            {weekIndex !== 0 && (
+              <button
+                onClick={() => setWeekIndex(0)}
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-xl text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors ml-1"
+              >
+                Hoy
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* LEYENDA ADAPTADA CON CONTRASTE ELEGANTE */}
+        <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <span className="w-3.5 h-3.5 rounded-md bg-emerald-500/20 dark:bg-emerald-500/30 border border-emerald-500/40" />
+            <span>Libre (90 min)</span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <span className="w-3.5 h-3.5 rounded-md bg-blue-600 border border-blue-500" />
+            <span>Reserva de usuario</span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <span className="w-3.5 h-3.5 rounded-md bg-amber-500/90 border border-amber-400" />
+            <span>Entrenamiento</span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+            <span className="w-3.5 h-3.5 rounded-md bg-slate-200 dark:bg-white/10 border border-slate-300 dark:border-white/10" />
+            <span>Pausa / No disponible</span>
+          </div>
+        </div>
+
+        {/* TIMELINE HORIZONTAL */}
+        <div className="overflow-x-auto">
+          <div className="min-w-[760px] space-y-2.5">
+            
+            {/* REGLA HORARIA */}
+            <div className="flex items-center pl-36 pr-2 text-[11px] font-semibold text-slate-400 border-b border-slate-100 dark:border-white/5 pb-1">
+              <div className="relative w-full h-4">
+                {hourMarkers.map(hm => {
+                  const percent = Math.max(0, Math.min(100, ((hm - minHourMin) / totalMinutesSpan) * 100));
+                  return (
+                    <span
+                      key={hm}
+                      className="absolute -translate-x-1/2"
+                      style={{ left: `${percent}%` }}
+                    >
+                      {toTimeStr(hm)}
+                    </span>
+                  );
+                })}
               </div>
-              <div className="mb-2">
-                <label className="block mb-1 dark:text-gray-200">Hora cierre</label>
-                <input
-                  type="time"
-                  value={form.close}
-                  onChange={e => setForm((f: DayConfig) => ({ ...f, close: e.target.value }))}
-                  className="border px-2 py-1 rounded text-gray-800 dark:bg-gray-800 dark:text-gray-100 dark:border-gray-600 w-full"
-                  required
-                />
-              </div>
-              <div className="mb-2">
-                <label className="block mb-1 dark:text-gray-200">¿Tiene descanso?</label>
-                <input
-                  type="checkbox"
-                  checked={form.hasBreak}
-                  onChange={e => setForm((f: DayConfig) => ({ ...f, hasBreak: e.target.checked }))}
-                />
-              </div>
-              {form.hasBreak && (
-                <div className="flex flex-col sm:flex-row gap-2 mb-2">
-                  <div className="flex-1">
-                    <label className="block mb-1 dark:text-gray-200">Descanso de</label>
-                    <input
-                      type="time"
-                      value={form.break.from}
-                      onChange={e => setForm((f: DayConfig) => ({ ...f, break: { ...f.break, from: e.target.value } }))}
-                      className="border px-2 py-1 rounded text-gray-800 dark:bg-gray-800 dark:text-gray-100 dark:border-gray-600 w-full"
-                    />
+            </div>
+
+            {/* DÍAS */}
+            {weekDaysToShow.map(({ label, dayName, date, displayDay, monthName }) => {
+              const dayConfig =
+                globalOverrides?.[date] ??
+                config.overrides?.[date] ??
+                globalDays[dayName] ?? {
+                  open: "08:00",
+                  close: "23:00",
+                  closed: false,
+                  hasBreak: false,
+                  break: { from: "", to: "" }
+                };
+
+              const trainingsForDay = (dayConfig.trainings && dayConfig.trainings.length > 0)
+                ? dayConfig.trainings
+                : (config.trainings || []).filter(tr => tr.day === dayName);
+
+              const mergedCfg = {
+                ...dayConfig,
+                trainings: trainingsForDay.map(t => ({ ...t, day: (t as any).day ?? dayName })),
+                reservas
+              };
+
+              const blocks: Block[] = getBlocks(mergedCfg, date);
+              const isToday = new Date().toISOString().split("T")[0] === date;
+
+              return (
+                <div
+                  key={date}
+                  className={`flex items-center p-2 rounded-xl transition-all border ${
+                    isToday
+                      ? "border-blue-500/50 bg-blue-50/20 dark:bg-blue-950/20 shadow-sm"
+                      : "border-slate-100 dark:border-white/5 hover:bg-slate-50/60 dark:hover:bg-white/5"
+                  }`}
+                >
+                  {/* ETIQUETA DEL DÍA */}
+                  <div className="w-36 shrink-0 pr-3">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white block">
+                      {label} {displayDay} {monthName}
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      {dayConfig.closed ? "Cerrado" : `${dayConfig.open} - ${dayConfig.close}`}
+                    </span>
                   </div>
-                  <div className="flex-1">
-                    <label className="block mb-1 dark:text-gray-200">a</label>
-                    <input
-                      type="time"
-                      value={form.break.to}
-                      onChange={e => setForm((f: DayConfig) => ({ ...f, break: { ...f.break, to: e.target.value } }))}
-                      className="border px-2 py-1 rounded text-gray-800 dark:bg-gray-800 dark:text-gray-100 dark:border-gray-600 w-full"
-                    />
+
+                  {/* BARRA DE FRANJAS */}
+                  <div className="flex-1 relative h-11 rounded-xl overflow-hidden bg-slate-100 dark:bg-[#0B0D13] border border-slate-200/60 dark:border-white/10 flex">
+                    {dayConfig.closed ? (
+                      <div className="w-full h-full flex items-center justify-center text-xs font-bold text-rose-500 bg-rose-50/60 dark:bg-rose-950/20 italic">
+                        Cerrado todo el día
+                      </div>
+                    ) : (
+                      blocks.map((b, idx) => {
+                        const blockDuration = Math.max(1, b.to - b.from);
+                        const blockStartOffset = Math.max(0, b.from - minHourMin);
+                        const widthPct = (blockDuration / totalMinutesSpan) * 100;
+                        const leftPct = (blockStartOffset / totalMinutesSpan) * 100;
+
+                        const isPast = isPastBlock(date, b.from);
+                        const timeStr = `${toTimeStr(b.from)} - ${toTimeStr(b.to)}`;
+                        const reserva = b.type === "reserva" ? getReservaForBlock(date, b) : null;
+
+                        // ESTILOS POR TIPO DE BLOQUE
+                        let blockStyle = "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 cursor-pointer";
+                        let innerContent = (
+                          <div className="flex items-center gap-1">
+                            <PlusCircle className="w-3 h-3 opacity-70" />
+                            <span>{toTimeStr(b.from)}</span>
+                          </div>
+                        );
+
+                        if (b.type === "reserva") {
+                          blockStyle = "bg-blue-600 hover:bg-blue-700 text-white shadow-sm cursor-pointer border border-blue-400/40";
+                          innerContent = (
+                            <div className="flex items-center gap-1 truncate px-1">
+                              <User className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{(reserva as any)?.name || "Reservado"}</span>
+                            </div>
+                          );
+                        } else if (b.type === "entrenamiento") {
+                          blockStyle = "bg-amber-500/90 text-white cursor-default border border-amber-400/50";
+                          innerContent = (
+                            <div className="flex items-center gap-1 truncate px-1">
+                              <Dumbbell className="w-3 h-3 shrink-0" />
+                              <span className="truncate">Escuela</span>
+                            </div>
+                          );
+                        } else if (b.type === "break") {
+                          blockStyle = "bg-slate-200/80 dark:bg-white/10 text-slate-400 cursor-not-allowed border border-slate-300/40 dark:border-white/5";
+                          innerContent = <span className="text-[10px] uppercase font-bold tracking-wider">Pausa</span>;
+                        } else if (b.type === "noreservable") {
+                          blockStyle = "bg-slate-100/50 dark:bg-white/5 text-slate-400/60 cursor-not-allowed border border-slate-200/30 dark:border-white/5";
+                          innerContent = <span className="text-[10px]">—</span>;
+                        }
+
+                        if (isPast && b.type === "libre") {
+                          blockStyle = "bg-slate-100/40 dark:bg-white/5 text-slate-400 cursor-not-allowed opacity-50";
+                        }
+
+                        return (
+                          <div
+                            key={idx}
+                            style={{
+                              position: "absolute",
+                              left: `${leftPct}%`,
+                              width: `${widthPct}%`,
+                              height: "100%",
+                            }}
+                            className={`px-1.5 flex items-center justify-center text-xs font-semibold rounded-lg transition-all select-none ${blockStyle}`}
+                            title={`${timeStr} · ${b.type === "libre" ? "Libre para reservar" : b.type}`}
+                            onClick={() => {
+                              if (b.type === "libre" && !isPast) {
+                                // Abre el modal de reserva directa para el club
+                                onReserve(date, b.from, b.to);
+                              } else if (b.type === "reserva" && reserva) {
+                                setActiveReservationModal(reserva);
+                              }
+                            }}
+                          >
+                            {innerContent}
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
-              )}
-            </>
-          )}
-          <div className="flex justify-end gap-2 mt-2">
-            <button
-              type="button"
-              className="px-4 py-2 rounded border bg-gray-100 border-gray-300 text-gray-800 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 transition-colors"
-              onClick={onClose}
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded border bg-blue-600 border-blue-700 text-white font-bold transition-colors"
-            >
-              Guardar
-            </button>
+              );
+            })}
           </div>
-        </form>
+        </div>
       </div>
+
+      {/* MODAL DETALLE DE RESERVA EXISTENTE */}
+      {activeReservationModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#12151E] rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Detalle de Reserva
+            </h3>
+            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+              <p>
+                <span className="font-semibold text-slate-400">Día:</span> {activeReservationModal.day}
+              </p>
+              <p>
+                <span className="font-semibold text-slate-400">Horario:</span> {Math.floor(activeReservationModal.from / 60).toString().padStart(2, "0")}:{(activeReservationModal.from % 60).toString().padStart(2, "0")} - {Math.floor(activeReservationModal.to / 60).toString().padStart(2, "0")}:{(activeReservationModal.to % 60).toString().padStart(2, "0")}
+              </p>
+              {(activeReservationModal as any).name && (
+                <p>
+                  <span className="font-semibold text-slate-400">Cliente:</span> {(activeReservationModal as any).name}
+                </p>
+              )}
+              {(activeReservationModal as any).phone && (
+                <p>
+                  <span className="font-semibold text-slate-400">Teléfono:</span> {(activeReservationModal as any).phone}
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const resId = (activeReservationModal as any)?.id || (activeReservationModal as any)?._id;
+                  if (resId && onCancelReserva) {
+                    await onCancelReserva(resId);
+                  }
+                  setActiveReservationModal(null);
+                }}
+                className="flex-1 py-2 rounded-xl bg-rose-600 text-white font-bold text-xs hover:bg-rose-700 transition-colors"
+              >
+                Cancelar Reserva
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveReservationModal(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 dark:hover:bg-white/20 transition-colors"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

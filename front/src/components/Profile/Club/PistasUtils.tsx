@@ -3,12 +3,13 @@ export function pad(n: number) {
 }
 
 export function toMinutes(t: string) {
+  if (!t) return 0;
   const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
+  return (h || 0) * 60 + (m || 0);
 }
 
 export function toTimeStr(m: number) {
-  const x = m % (24 * 60);
+  const x = ((m % (24 * 60)) + (24 * 60)) % (24 * 60);
   return `${pad(Math.floor(x / 60))}:${pad(x % 60)}`;
 }
 
@@ -19,8 +20,8 @@ export type Block = {
   reservable?: boolean;
 };
 
-type Training = { from: string; duration: number };
-export type Reserva = { day: string; from: number; to: number };
+export type Training = { from: string; duration: number; day?: string };
+export type Reserva = { day: string; from: number; to: number; [key: string]: any };
 
 export type DayConfigInput = {
   open: string;
@@ -30,89 +31,94 @@ export type DayConfigInput = {
   break: { from: string; to: string };
   trainings?: Training[];
   reservas?: Reserva[];
+  slotDuration?: number; // por defecto 90 min
 };
 
-export function splitLibreReubicando(from: number, to: number) {
-  const slot = 90;
-  const len = to - from;
-  const res: { from: number; to: number; reservable: boolean }[] = [];
-  if (len === 30 || len === 60) {
-    res.push({ from, to, reservable: false });
-    return res;
-  }
-  const resto = len % slot;
-  let cursor = from;
-  if (resto === 30 || resto === 60) {
-    res.push({ from: cursor, to: cursor + resto, reservable: false });
-    cursor += resto;
-  }
-  while (cursor + slot <= to) {
-    res.push({ from: cursor, to: cursor + slot, reservable: true });
-    cursor += slot;
-  }
-  return res;
-}
-
-export function getNext14Days(): { label: string; date: string }[] {
-  const daysOfWeek = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
-  const today = new Date();
-  const result: { label: string; date: string }[] = [];
-  for (let i = 0; i < 14; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() + i);
-    const yyyy = d.getFullYear();
-    const mm = (d.getMonth() + 1).toString().padStart(2, "0");
-    const dd = d.getDate().toString().padStart(2, "0");
-    result.push({
-      label: daysOfWeek[d.getDay()],
-      date: `${yyyy}-${mm}-${dd}`,
-    });
-  }
-  return result;
-}
-
 export function getBlocks(cfg: DayConfigInput, date: string): Block[] {
-  const open = toMinutes(cfg.open);
-  let close = toMinutes(cfg.close);
+  if (cfg.closed) return [];
+
+  const open = toMinutes(cfg.open || "08:00");
+  let close = toMinutes(cfg.close || "23:00");
   if (close <= open) close += 24 * 60;
-  const breakFrom = cfg.hasBreak && cfg.break?.from ? toMinutes(cfg.break.from) : null;
-  let breakTo = cfg.hasBreak && cfg.break?.to ? toMinutes(cfg.break.to) : null;
-  if (breakFrom !== null && breakTo !== null && breakTo <= breakFrom) breakTo += 24 * 60;
-  const entrenos = (cfg.trainings || []).map((t: Training) => {
+
+  const slotMinutes = cfg.slotDuration || 90;
+
+  // 1. Bloques ocupados prioritarios
+  const busyBlocks: { from: number; to: number; type: "break" | "entrenamiento" | "reserva" }[] = [];
+
+  // Pausa / Descanso
+  if (cfg.hasBreak && cfg.break?.from && cfg.break?.to) {
+    const bFrom = toMinutes(cfg.break.from);
+    let bTo = toMinutes(cfg.break.to);
+    if (bTo <= bFrom) bTo += 24 * 60;
+    busyBlocks.push({ from: bFrom, to: bTo, type: "break" });
+  }
+
+  // Entrenamientos
+  (cfg.trainings || []).forEach((t: Training) => {
     const from = toMinutes(t.from);
-    let to = from + t.duration;
-    if (to <= from) to += 24 * 60;
-    return { from, to, type: "reserva" as const };
+    const to = from + (t.duration || 60);
+    busyBlocks.push({ from, to, type: "entrenamiento" });
   });
-  const reservas = (cfg.reservas || []).filter((r: Reserva) => r.day === date).map((r: Reserva) => ({ from: r.from, to: r.to, type: "reserva" as const }));
-  const blocks: { from: number; to: number; type: "libre" | "break" | "entrenamiento" | "reserva" }[] = [];
-  if (cfg.hasBreak && breakFrom !== null && breakTo !== null)
-    blocks.push({ from: breakFrom, to: breakTo, type: "break" });
-  blocks.push(...entrenos);
-  blocks.push(...reservas);
-  const points = [open, close];
-  blocks.forEach((b) => { points.push(b.from, b.to); });
-  const sortedPoints = Array.from(new Set(points)).sort((a, b) => a - b);
+
+  // Reservas activas de la fecha
+  (cfg.reservas || [])
+    .filter((r: Reserva) => r.day === date)
+    .forEach((r: Reserva) => {
+      const from = typeof r.from === "number" ? r.from : toMinutes(String(r.from));
+      const to = typeof r.to === "number" ? r.to : toMinutes(String(r.to));
+      busyBlocks.push({ from, to, type: "reserva" });
+    });
+
+  // Ordenar bloques ocupados
+  busyBlocks.sort((a, b) => a.from - b.from);
+
+  // 2. Generar bloques recorriendo el timeline desde apertura hasta cierre
   const result: Block[] = [];
-  for (let i = 0; i < sortedPoints.length - 1; i++) {
-    const from = sortedPoints[i];
-    const to = sortedPoints[i + 1];
-    if (from === to) continue;
-    let tipo: Block["type"] = "libre";
-    for (const b of blocks) {
-      if (from >= b.from && to <= b.to) { tipo = b.type; break; }
+  let cursor = open;
+
+  while (cursor < close) {
+    // Comprobar si cursor cae dentro de un bloque ocupado
+    const activeBusy = busyBlocks.find(b => cursor >= b.from && cursor < b.to);
+
+    if (activeBusy) {
+      result.push({
+        from: activeBusy.from,
+        to: activeBusy.to,
+        type: activeBusy.type,
+        reservable: false,
+      });
+      cursor = Math.max(cursor + 1, activeBusy.to);
+      continue;
     }
-    if (tipo === "libre") {
-      for (const sub of splitLibreReubicando(from, to)) {
-        if (sub.reservable) {
-          result.push({ from: sub.from, to: sub.to, type: "libre", reservable: true });
-        } else {
-          result.push({ from: sub.from, to: sub.to, type: "noreservable", reservable: false });
-        }
-      }
+
+    // Buscar el siguiente obstáculo
+    const nextBusy = busyBlocks.find(b => b.from > cursor && b.from < close);
+    const availableUntil = nextBusy ? nextBusy.from : close;
+    const windowLen = availableUntil - cursor;
+
+    if (windowLen >= slotMinutes) {
+      // Slot completo reservable
+      result.push({
+        from: cursor,
+        to: cursor + slotMinutes,
+        type: "libre",
+        reservable: true,
+      });
+      cursor += slotMinutes;
     } else {
-      result.push({ from, to, type: tipo });
+      // Espacio restante inferior al slot mínimo (evitar fragmentación suelta)
+      if (windowLen > 0) {
+        result.push({
+          from: cursor,
+          to: availableUntil,
+          type: "noreservable",
+          reservable: false,
+        });
+      }
+      cursor = availableUntil;
     }
   }
-  return result.filter((b) => b.from < b.to);
+
+  return result;
 }

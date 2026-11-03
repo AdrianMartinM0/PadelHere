@@ -1,10 +1,8 @@
-import { apiClient } from "../../../api/apiClient";
 import { useContext, useEffect, useState } from "react";
 import CourtSelector from "./CourtSelector";
 import CourtPanel from "./CourtPanel";
 import ReserveModal from "./ReserveModal";
 import { AuthContext } from "../../../context/AuthContext";
-import { useReservasSocket } from "../../../hooks/useReservasSocket";
 import { pistasService } from "../../../services/pistasService";
 import { DayConfig, CourtConfig } from "./CourtPanel";
 import { Reserva } from "../../../components/principales/Reservas";
@@ -16,51 +14,28 @@ export type Court = {
   config?: CourtConfig;
 };
 
-const weekDays = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-const defaultDayConfig = { open: "08:00", close: "23:00", closed: false, hasBreak: true, break: { from: "14:00", to: "16:00" } };
+const weekDays = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
-// Genera config de días global
-function makeDefaultGlobalDays() {
-  return Object.fromEntries(weekDays.map(day => [day, { ...defaultDayConfig }]));
+function makeDefaultGlobalDays(): { [day: string]: DayConfig } {
+  const d: { [day: string]: DayConfig } = {};
+  weekDays.forEach((day) => {
+    d[day] = {
+      open: "08:00",
+      close: "23:00",
+      closed: false,
+      hasBreak: false,
+      break: { from: "14:00", to: "16:00" },
+    };
+  });
+  return d;
 }
 
-// Config específica de pista (solo overrides, trainings y reservas)
-function makeDefaultCourtConfig() {
+function makeDefaultCourtConfig(): CourtConfig {
   return {
     overrides: {},
     trainings: [],
-    reservas: [],
+    pricePerPerson: undefined,
   };
-}
-
-// Modal para mostrar errores de reserva
-function ErrorModal({
-  show,
-  message,
-  onClose,
-}: {
-  show: boolean;
-  message: string;
-  onClose: () => void;
-}) {
-  if (!show) return null;
-  return (
-    <div className="fixed inset-0 flex justify-center items-center bg-[#0007] z-50">
-      <div className="bg-white dark:bg-gray-900 rounded p-6 shadow-lg min-w-[320px]">
-        <h2 className="text-lg font-semibold mb-4 dark:text-gray-100">Error</h2>
-        <p className="mb-4 dark:text-gray-200">{message}</p>
-        <div className="flex justify-end gap-2">
-          <button
-            className="px-4 py-2 rounded border bg-blue-600 border-blue-700 text-white font-bold"
-            onClick={onClose}
-            type="button"
-          >
-            Aceptar
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export default function Pistas({ clubId }: { clubId: string }) {
@@ -68,168 +43,134 @@ export default function Pistas({ clubId }: { clubId: string }) {
   const [selectedCourt, setSelectedCourt] = useState<string>("");
   const [courtConfigs, setCourtConfigs] = useState<{ [courtId: string]: CourtConfig }>({});
   const [globalDays, setGlobalDays] = useState<{ [day: string]: DayConfig }>(makeDefaultGlobalDays());
+  const [globalOverrides, setGlobalOverrides] = useState<{ [date: string]: DayConfig }>({});
+  const [reservas, setReservas] = useState<Reserva[]>([]);
   const [modal, setModal] = useState<{ show: boolean; day: string; from: number; to: number }>({ show: false, day: "", from: 0, to: 0 });
   const [loading, setLoading] = useState(true);
 
-  // Estado para modal de eliminar
-  const [deleteModal, setDeleteModal] = useState<{ show: boolean, courtId?: string, courtName?: string }>({ show: false });
+  const [deleteModal, setDeleteModal] = useState<{ show: boolean; courtId?: string; courtName?: string }>({ show: false });
+  const [errorModal, setErrorModal] = useState<{ show: boolean; message: string }>({ show: false, message: "" });
 
-  // Estado para los overrides globales
-  const [globalOverrides, setGlobalOverrides] = useState<{ [date: string]: DayConfig }>({});
+  const { userData } = useContext(AuthContext)!;
 
-  // Estado para modal de error de reserva
-  const [errorModal, setErrorModal] = useState<{ show: boolean; message: string }>({
-    show: false,
-    message: "",
-  });
-
-  // 🚩 IMPORTANTE: ahora obtenemos setReservaIds del contexto
-  const { userData, setReservaIds } = useContext(AuthContext)!;
-
-  useReservasSocket((data) => {
-  if (data.club_id === clubId) {
-    fetchAllCourtsAndConfigs();
-    setModal({ show: false, day: "", from: 0, to: 0 });
-  }
-});
-
-  // Función reutilizable para cargar datos de pistas + configs + overrides
   async function fetchAllCourtsAndConfigs() {
     setLoading(true);
     try {
-      const [pistasData, configData, overridesData] = await Promise.all([
-        apiClient.request<{ courts: Court[] }>(`/club/${clubId}/pistas`),
-        apiClient.request<{ globalDays: { [day: string]: DayConfig }; [key: string]: unknown }>(`/club/${clubId}/config`),
-        pistasService.getGlobalOverrides(clubId)
+      const [courtsList, clubConfig] = await Promise.all([
+        pistasService.getCourts(clubId),
+        pistasService.getClubConfig(clubId),
       ]);
 
-      setCourts(pistasData?.courts ?? []);
-      // Court configs: recolecta la config de cada pista
-const configs: { [courtId: string]: CourtConfig } = {};
-      (pistasData?.courts ?? []).forEach((pista: Court) => {
+      setCourts(courtsList);
+
+      const configs: { [courtId: string]: CourtConfig } = {};
+      courtsList.forEach((pista: Court) => {
         configs[pista.id] = pista.config ?? makeDefaultCourtConfig();
       });
       setCourtConfigs(configs);
-      setSelectedCourt(prev =>
-        pistasData?.courts?.some((p: Court) => p.id === prev)
+
+      setSelectedCourt((prev) =>
+        courtsList.some((p: Court) => p.id === prev)
           ? prev
-          : pistasData?.courts?.[0]?.id ?? ""
+          : courtsList[0]?.id ?? ""
       );
-      // Config global del club
-      if (configData?.globalDays) {
+
+      if (clubConfig && clubConfig.globalDays) {
         setGlobalDays({
           ...makeDefaultGlobalDays(),
-          ...configData.globalDays,
+          ...clubConfig.globalDays,
         });
       } else {
         setGlobalDays(makeDefaultGlobalDays());
       }
-      setGlobalOverrides(overridesData || {});
-      setLoading(false);
-    } catch {
+
+      setGlobalOverrides(clubConfig?.overrides || {});
+    } catch (err) {
+      console.error("Error al cargar configuración desde Supabase:", err);
       setCourts([]);
       setCourtConfigs({});
       setSelectedCourt("");
       setGlobalDays(makeDefaultGlobalDays());
       setGlobalOverrides({});
+    } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => {
-    fetchAllCourtsAndConfigs();
-  }, [clubId]);
-
-  // Funciones para gestionar overrides globales...
-  async function fetchGlobalOverrides() {
-    try {
-      const overrides = await pistasService.getGlobalOverrides(clubId);
-      setGlobalOverrides(overrides || {});
-    } catch {
-      setGlobalOverrides({});
-    }
-  }
-
-  async function saveGlobalOverride(date: string, override: DayConfig) {
-    await apiClient.request(`/club/${clubId}/overrides/${date}`, {
-      method: "PUT",
-      body: JSON.stringify(override),
-    });
-    fetchGlobalOverrides();
-  }
-
-  async function deleteGlobalOverride(date: string) {
-    await apiClient.request(`/club/${clubId}/overrides/${date}`, {
-      method: "DELETE",
-    });
-    fetchGlobalOverrides();
-  }
-
-  async function saveGlobalConfig(nextGlobalDays: { [day: string]: DayConfig }) {
-    await apiClient.request(`/club/${clubId}/config`, {
-      method: "PUT",
-      body: JSON.stringify({
-      globalDays: nextGlobalDays,
-      }),
-    });
-  }
-
-  async function saveCourtConfig(courtId: string, courtConfig: CourtConfig) {
-    await apiClient.request(`/pista/${courtId}/config`, {
-      method: "PUT",
-      body: JSON.stringify({
-        config: courtConfig,
-      }),
-    });
-  }
-
-  async function addCourt(name: string, desc?: string) {
-    const newCourt = await apiClient.request<Court>(`/club/${clubId}/pistas`, {
-      method: "POST",
-      body: JSON.stringify({ name, desc }),
-    });
-
-    const newId = newCourt.id || (newCourt as any)._id || (newCourt as any).pista_id;
-    if (!newId) {
-      console.error("Error: El backend no devolvió el id de la pista.");
+  
+  async function loadCourtReservas(courtId: string) {
+    if (!courtId) {
+      setReservas([]);
       return;
     }
-    const courtObj = {
-      id: newId,
-      name: newCourt.name || name,
-      desc: newCourt.desc || desc,
+    const data = await pistasService.getReservasByCourt(courtId);
+    setReservas(data);
+  }
+
+  useEffect(() => {
+    if (selectedCourt) {
+      loadCourtReservas(selectedCourt);
+    }
+  }, [selectedCourt]);
+
+  async function handleCancelReserva(reservaId: string) {
+    const ok = await pistasService.cancelReserva(reservaId);
+    if (ok) {
+      setReservas((prev) => prev.filter((r: any) => (r.id || r._id) !== reservaId));
+    } else {
+      setErrorModal({ show: true, message: "No se pudo cancelar la reserva en Supabase" });
+    }
+  }
+
+  useEffect(() => {
+    if (clubId) {
+      fetchAllCourtsAndConfigs();
+    }
+  }, [clubId]);
+
+  async function handleCreateCourt(name: string, desc?: string) {
+    const created = await pistasService.createCourt(clubId, { name, desc });
+    if (!created) {
+      setErrorModal({ show: true, message: "Error al crear la pista en Supabase" });
+      return;
+    }
+    const newCourt: Court = {
+      id: created.id,
+      name: created.name,
+      desc: created.desc,
+      config: created.config || makeDefaultCourtConfig(),
     };
-    const nextCourts = [...courts, courtObj];
-    const nextConfigs = { ...courtConfigs, [newId]: makeDefaultCourtConfig() };
-    setCourts(nextCourts);
-    setCourtConfigs(nextConfigs);
-    setSelectedCourt(newId);
-
-    saveCourtConfig(newId, makeDefaultCourtConfig());
+    setCourts((prev) => [...prev, newCourt]);
+    setCourtConfigs((prev) => ({
+      ...prev,
+      [newCourt.id]: newCourt.config || makeDefaultCourtConfig(),
+    }));
+    setSelectedCourt(newCourt.id);
   }
 
-  async function editCourt(courtId: string, name: string, desc?: string) {
-    await apiClient.request(`/pista/${courtId}`, {
-      method: "PUT",
-      body: JSON.stringify({ name, desc }),
-    });
-    const nextCourts = courts.map(c =>
-      c.id === courtId ? { ...c, name, desc } : c
-    );
-    setCourts(nextCourts);
-  }
-
-  function deleteCourt(courtId: string) {
-    const court = courts.find(c => c.id === courtId);
-    setDeleteModal({ show: true, courtId, courtName: court?.name });
+  async function handleEditCourt(id: string, name: string, desc?: string) {
+    const ok = await pistasService.updateCourt(id, { name, desc });
+    if (ok) {
+      setCourts((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, name, desc } : c))
+      );
+    }
   }
 
   async function confirmDeleteCourt() {
     if (!deleteModal.courtId) return;
-    await pistasService.deleteCourt(deleteModal.courtId);
-    const nextCourts = courts.filter(c => c.id !== deleteModal.courtId);
+    const ok = await pistasService.deleteCourt(deleteModal.courtId);
+    if (!ok) {
+      setErrorModal({
+        show: true,
+        message: "No se pudo eliminar la pista (puede tener reservas o restricciones de base de datos).",
+      });
+      setDeleteModal({ show: false });
+      return;
+    }
+    const nextCourts = courts.filter((c) => c.id !== deleteModal.courtId);
     const nextConfigs = { ...courtConfigs };
-    delete nextConfigs[deleteModal.courtId!];
+    delete nextConfigs[deleteModal.courtId];
 
     setCourts(nextCourts);
     setCourtConfigs(nextConfigs);
@@ -241,172 +182,158 @@ const configs: { [courtId: string]: CourtConfig } = {};
     setDeleteModal({ show: false });
   }
 
-  function cancelDeleteCourt() {
-    setDeleteModal({ show: false });
+  async function handleSetGlobalDays(days: { [day: string]: DayConfig }) {
+    setGlobalDays(days);
+    await pistasService.updateClubConfig(clubId, days, globalOverrides);
   }
 
-  // Añadir reserva y actualizar ids en AuthContext
-  async function confirmReserve(name: string, phone: string) {
-    try {
-      const reserva = await apiClient.request<Reserva>(`/pista/${selectedCourt}/reservas`, {
-        method: "POST",
-        body: JSON.stringify({
-          day: modal.day,
-          from: modal.from,
-          to: modal.to,
-          name,
-          phone,
-        }),
-      });
-      
-      await apiClient.request(`/usuario/${userData?.id}/reservas/${reserva._id}`, {
-        method: "PUT"
-      });
-      setReservaIds?.((prev: string[]) => Array.from(new Set([...(prev || []), reserva._id])));
+  async function handleSetCourtConfig(courtId: string, config: CourtConfig) {
+    const next = { ...courtConfigs, [courtId]: config };
+    setCourtConfigs(next);
+    await pistasService.updateCourtConfig(courtId, config);
+  }
 
-      // Vuelve a pedir todas las pistas/configs/overrides tras reservar
-      fetchAllCourtsAndConfigs();
+  async function saveGlobalOverride(date: string, override: DayConfig) {
+    const nextOverrides = { ...globalOverrides, [date]: override };
+    setGlobalOverrides(nextOverrides);
+    await pistasService.updateClubConfig(clubId, globalDays, nextOverrides);
+  }
 
-      setModal({ show: false, day: "", from: 0, to: 0 });
-    } catch (err) {
-      setErrorModal({ show: true, message: err instanceof Error ? err.message : "Error al reservar" });
-    }
+  async function deleteGlobalOverride(date: string) {
+    const nextOverrides = { ...globalOverrides };
+    delete nextOverrides[date];
+    setGlobalOverrides(nextOverrides);
+    await pistasService.deleteGlobalOverride(clubId, date);
   }
 
   function handleReserve(day: string, from: number, to: number) {
     setModal({ show: true, day, from, to });
   }
 
-  function handleSetGlobalDays(days: { [day: string]: DayConfig }) {
-    setGlobalDays(days);
-    saveGlobalConfig(days);
+  async function handleConfirmReserve(name: string, phone: string) {
+    if (!selectedCourt) return;
+    const res = await pistasService.createReserva(selectedCourt, {
+      day: modal.day,
+      from: modal.from,
+      to: modal.to,
+      name,
+      phone,
+      clubId,
+      clubName: userData?.name || "Club",
+      courtName: currentCourt?.name || "Pista",
+      userId: userData?.id
+    });
+
+    if (res) {
+      if (userData?.id && (res as any).id) {
+        await pistasService.linkReservaUsuario(userData.id, (res as any).id);
+      }
+      setModal({ show: false, day: "", from: 0, to: 0 });
+      setReservas((prev) => [...prev, res as any]);
+    } else {
+      setErrorModal({ show: true, message: "No se pudo crear la reserva en la base de datos." });
+    }
   }
 
   if (loading) {
     return (
-      <div className="container mx-auto pr-6 animate-pulse">
-        <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-6 mt-6" />
-        <div className="flex gap-4 mb-8">
-          <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-          <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-          <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-        </div>
-        <div className="h-14 bg-gray-200 dark:bg-gray-700 rounded w-48 mb-6 mt-6" />
-        <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-6 mt-6" />
-        <div className="flex items-center justify-between my-2 px-2" >
-        <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-36" />
-        <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-48" />
-        <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-36" />
-        </div>
-        <div className="bg-white dark:bg-gray-900 rounded-lg shadow border-blue-400 p-6">
-          {[...Array(7)].map((_, idx) => (
-            <div key={idx} className="flex items-center gap-2 mb-2 overflow-hidden">
-              <div className="w-24 h-5 bg-gray-200 dark:bg-gray-700 rounded" />
-              {[...Array(7)].map((_, idy) => (
-                <div key={idy} className="min-w-30 h-8 bg-gray-200 dark:bg-gray-700 rounded-md" />
-              ))}
-            </div>
-          ))}
-        </div>
+      <div className="p-8 text-center text-sm font-semibold text-slate-500">
+        Cargando gestión de pistas...
       </div>
     );
   }
 
-  const selectedCourtObj = courts.find(c => c.id === selectedCourt);
+  const currentCourt = courts.find((c) => c.id === selectedCourt);
 
   return (
-    <div className="container mx-auto pr-6">
-      <h1 className="text-2xl dark:text-white font-bold mb-2">Gestión de Pistas</h1>
+    <div className="space-y-6">
       <CourtSelector
         courts={courts}
         selectedCourt={selectedCourt}
         setSelectedCourt={setSelectedCourt}
-        addCourt={addCourt}
-        editCourt={editCourt}
-        deleteCourt={deleteCourt}
+        addCourt={handleCreateCourt}
+        editCourt={handleEditCourt}
+        deleteCourt={(id) => {
+          const c = courts.find((court) => court.id === id);
+          setDeleteModal({ show: true, courtId: id, courtName: c?.name });
+        }}
       />
+
       <CourtPanel
-        court={selectedCourtObj}
+        court={currentCourt}
         globalDays={globalDays}
         setGlobalDays={handleSetGlobalDays}
-        config={courtConfigs[selectedCourt] ?? makeDefaultCourtConfig()}
-        setConfig={cfg => {
-          setCourtConfigs(prev => {
-            saveCourtConfig(selectedCourt, cfg);
-            return { ...prev, [selectedCourt]: cfg };
-          });
+        config={currentCourt ? courtConfigs[currentCourt.id] || makeDefaultCourtConfig() : makeDefaultCourtConfig()}
+        setConfig={(newCfg) => {
+          if (currentCourt) {
+            handleSetCourtConfig(currentCourt.id, newCfg);
+          }
         }}
-        reservas={(courtConfigs[selectedCourt] as any)?.reservas ?? []}
+        reservas={reservas}
         onReserve={handleReserve}
         globalOverrides={globalOverrides}
         saveGlobalOverride={saveGlobalOverride}
         deleteGlobalOverride={deleteGlobalOverride}
+        onCancelReserva={handleCancelReserva}
+        
       />
+
       <ReserveModal
         show={modal.show}
         day={modal.day}
         from={modal.from}
         to={modal.to}
         onClose={() => setModal({ show: false, day: "", from: 0, to: 0 })}
-        onConfirm={confirmReserve}
+        onConfirm={handleConfirmReserve}
       />
-      {deleteModal.show && (
-        <DeleteCourtModal
-          show={deleteModal.show}
-          courtName={deleteModal.courtName}
-          onCancel={cancelDeleteCourt}
-          onConfirm={confirmDeleteCourt}
-        />
-      )}
-      <ErrorModal
-        show={errorModal.show}
-        message={errorModal.message}
-        onClose={() => {
-          setErrorModal({ show: false, message: "" });
-          setModal({ show: false, day: "", from: 0, to: 0 }); // Cierra el modal de reserva al aceptar error
-        }}
-      />
-    </div>
-  );
-}
 
-// Modal de confirmación de borrado
-function DeleteCourtModal({
-  show,
-  courtName,
-  onCancel,
-  onConfirm,
-}: {
-  show: boolean;
-  courtName?: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!show) return null;
-  return (
-    <div className="fixed inset-0 flex justify-center items-center bg-[#0007] z-50">
-      <div className="bg-white dark:bg-gray-900 rounded p-6 shadow-lg min-w-[320px]">
-        <h2 className="text-lg font-semibold mb-4 dark:text-gray-100">Eliminar pista</h2>
-        <p className="mb-4 dark:text-gray-200">
-          ¿Seguro que quieres eliminar la pista <strong>{courtName ?? "seleccionada"}</strong>?
-        </p>
-        <div className="flex justify-end gap-2">
-          <button
-            className="px-4 py-2 rounded border bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 dark:text-gray-100"
-            onClick={onCancel}
-            type="button"
-          >
-            Cancelar
-          </button>
-          <button
-            className="px-4 py-2 rounded border bg-red-600 border-red-700 text-white font-bold"
-            onClick={onConfirm}
-            type="button"
-          >
-            Eliminar
-          </button>
+      {deleteModal.show && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#12151E] rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              ¿Eliminar pista?
+            </h3>
+            <p className="text-xs text-slate-500">
+              Vas a eliminar {deleteModal.courtName || "esta pista"}. Esta acción no se puede deshacer.
+            </p>
+            <div className="flex gap-2 justify-end pt-2">
+              <button
+                onClick={() => setDeleteModal({ show: false })}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmDeleteCourt}
+                className="px-3.5 py-2 text-xs font-bold rounded-xl bg-rose-600 text-white hover:bg-rose-700"
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {errorModal.show && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#12151E] rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-rose-600">
+              Aviso
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {errorModal.message}
+            </p>
+            <div className="flex justify-end pt-2">
+              <button
+                onClick={() => setErrorModal({ show: false, message: "" })}
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

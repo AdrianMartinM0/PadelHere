@@ -1,204 +1,195 @@
 import { useContext, useEffect, useState } from "react";
 import { AuthContext } from "../../context/AuthContext";
-import { toTimeStr } from "../Profile/Club/PistasUtils";
-import { Building2, MapPin, CalendarDays, Clock, Phone, FlagTriangleRight } from "lucide-react";
-import { apiClient } from "../../api/apiClient";
+import { reservasService, ReservaItem } from "../../supabase/reservas.service";
+import { Calendar, Clock, MapPin, Ban, User, Phone, Layers } from "lucide-react";
+import { Link } from "react-router-dom";
 
-interface ClubInfo {
-  name: string;
-  direccion: string;
-  tel: number;
-}
-
-interface Reserva {
+export type Reserva = {
   _id: string;
   day: string;
   from: number;
   to: number;
   pista: string;
-  club: ClubInfo;
-}
+  club: {
+    name: string;
+    direccion: string;
+    tel: number;
+  };
+};
 
-export type { Reserva };
-
-function getMapsLink(address: string) {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
-}
-
-function getReservaEndDate(reserva: Reserva) {
-  const [year, month, day] = reserva.day.split("-").map(Number);
-  const hours = Math.floor(reserva.to / 60);
-  const minutes = reserva.to % 60;
-  return new Date(year, month - 1, day, hours, minutes, 0, 0);
-}
-
-const PulseReservaCard = () => (
-  <div
-    className="border border-blue-300 dark:border-blue-900 rounded-2xl px-9 py-8 mb-3 max-w-4xl min-w-[320px] w-[95vw] 
-      bg-gradient-to-r from-blue-100 via-blue-200 to-blue-100 dark:from-blue-900 dark:via-blue-950 dark:to-blue-900 shadow-xl mx-auto animate-pulse min-h-[150px] flex flex-col gap-4"
-    aria-label="Cargando reserva"
-  >
-    <div className="flex flex-col items-center gap-3 mb-4">
-      <div className="flex items-center gap-3">
-        <div className="rounded-full bg-blue-200 dark:bg-blue-800 w-8 h-8" />
-        <div className="h-6 bg-blue-200 dark:bg-blue-800 rounded w-40" />
-      </div>
-      <div className="h-4 bg-blue-100 dark:bg-blue-900 rounded w-32" />
-    </div>
-    <div className="grid grid-cols-1 md:grid-cols-[1fr_1.5fr] gap-x-10 gap-y-2 mt-2">
-      <div className="flex flex-col space-y-4">
-        <div className="h-4 bg-blue-100 dark:bg-blue-900 rounded w-32" />
-        <div className="h-4 bg-blue-200 dark:bg-blue-800 rounded w-24" />
-      </div>
-      <div className="flex flex-col space-y-4">
-        <div className="h-4 bg-blue-100 dark:bg-blue-900 rounded w-48" />
-        <div className="h-4 bg-blue-200 dark:bg-blue-800 rounded w-36" />
-      </div>
-    </div>
-  </div>
-);
-
-const SkeletonReservaList = () => (
-  <div className="flex flex-col gap-6 w-full">
-    <PulseReservaCard />
-    <PulseReservaCard />
-    <PulseReservaCard />
-  </div>
-);
-
-const ReservaCard = ({
-  r,
-  vencida,
-}: {
-  r: Reserva;
-  vencida: boolean;
-}) => (
-  <div
-    className={`border rounded-2xl px-9 py-8 mb-3 max-w-4xl min-w-[320px] w-[95vw] shadow-xl mx-auto font-sans transition-shadow
-      ${vencida ? "border-red-700 dark:border-red-900 bg-red-50 dark:bg-[#2a1818]" : "border-blue-600 dark:border-blue-900 bg-blue-50 dark:bg-blue-950"}`}
-  >
-    <div className="flex flex-col items-center mb-2">
-      <div className={`flex items-center gap-2 text-2xl font-bold mb-1
-        ${vencida ? "text-red-800 dark:text-red-400" : "text-blue-800 dark:text-blue-200"}`}>
-        <Building2 className={`w-7 h-7 ${vencida ? "text-red-500 dark:text-red-400" : "text-blue-500 dark:text-blue-300"}`} />
-        <span>{r.club?.name}</span>
-      </div>
-      <div className={`flex items-center gap-2 text-lg ${vencida ? "text-red-600 dark:text-red-200" : "text-blue-600 dark:text-blue-400"}`}>
-        <FlagTriangleRight className={`w-5 h-5 ${vencida ? "text-red-400 dark:text-red-300" : "text-blue-400 dark:text-blue-300"}`} />
-        <span>
-          Pista <span className="font-semibold">{r.pista}</span>
-        </span>
-      </div>
-    </div>
-    <div className="grid grid-cols-1 md:grid-cols-[1fr_1.5fr] gap-x-10 gap-y-2 mt-6">
-      <div className="flex flex-col space-y-2 justify-center">
-        <div className={`flex items-center gap-2 text-[17px] ${vencida ? "text-red-900 dark:text-red-200" : "text-blue-900 dark:text-blue-100"}`}>
-          <CalendarDays className={`w-5 h-5 ${vencida ? "text-red-400 dark:text-red-300" : "text-blue-400 dark:text-blue-300"}`} />
-          <span className="font-medium">Día:</span> {r.day}
-        </div>
-        <div className={`flex items-center gap-2 text-[17px] ${vencida ? "text-red-900 dark:text-red-200" : "text-blue-900 dark:text-blue-100"}`}>
-          <Clock className={`w-5 h-5 ${vencida ? "text-red-400 dark:text-red-300" : "text-blue-400 dark:text-blue-300"}`} />
-          <span className="font-medium">Hora:</span> {toTimeStr(r.from)} - {toTimeStr(r.to)}
-        </div>
-      </div>
-      <div className="flex flex-col space-y-2">
-        <div className={`flex items-center gap-2 text-[17px] ${vencida ? "text-red-900 dark:text-red-200" : "text-blue-900 dark:text-blue-100"}`}>
-          <Phone className={`w-5 h-5 ${vencida ? "text-red-400 dark:text-red-300" : "text-blue-400 dark:text-blue-300"}`} />
-          <span className="font-medium">Teléfono:</span> {r.club?.tel}
-        </div>
-        <div className={`flex items-center gap-2 text-[17px] break-words ${vencida ? "text-red-900 dark:text-red-200" : "text-blue-900 dark:text-blue-100"}`}>
-          <a
-            href={getMapsLink(r.club?.direccion || "")}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Ver en Google Maps"
-            className={`hover:${vencida ? "text-red-700 dark:text-red-400" : "text-blue-700 dark:text-blue-300"} transition-colors`}
-          >
-            <MapPin className={`w-5 h-5 inline ${vencida ? "text-red-400 dark:text-red-300" : "text-blue-400 dark:text-blue-300"}`} />
-          </a>
-          <span className="font-medium">Dirección:</span>
-          <span className="break-all">{r.club?.direccion}</span>
-        </div>
-      </div>
-    </div>
-  </div>
-);
-
-const Reservas = () => {
-  const { reservaIds } = useContext(AuthContext)!; // usa SOLO reservaIds del contexto
-  const [reservas, setReservas] = useState<Reserva[]>([]);
+export default function Reservas() {
+  const { userData, clubData } = useContext(AuthContext)!;
+  const [reservas, setReservas] = useState<ReservaItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isFirstLoad, setIsFirstLoad] = useState(true);
+
+  const isClub = userData?.rol === "club" || Boolean(clubData?.id);
+  const clubId = clubData?.id || (userData?.rol === "club" ? userData?.id : null);
+
+  const fetchReservas = async () => {
+    setLoading(true);
+    try {
+      if (isClub && clubId) {
+        const data = await reservasService.getUpcomingReservasByClub(clubId);
+        setReservas(data);
+      } else if (userData?.id) {
+        const data = await reservasService.getUserReservas(userData.id);
+        setReservas(data);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    let cancel = false;
-    setReservas([]);
-    setIsFirstLoad(true);
-    if (!reservaIds.length) {
-      setLoading(false);
-      setIsFirstLoad(false);
-      return;
-    }
-    setLoading(true);
+    fetchReservas();
+  }, [userData?.id, clubId, isClub]);
 
-    // Peticiones en paralelo
-    Promise.all(
-      reservaIds.map(id =>
-        apiClient.request<Reserva>(`/reserva/${id}`)
-          .catch(() => null)
-      )
-    ).then(results => {
-      if (!cancel) {
-        setReservas(results.filter(Boolean) as Reserva[]);
-        setLoading(false);
-        setIsFirstLoad(false);
-      }
-    });
-
-    return () => { cancel = true; };
-  }, [reservaIds]); // <-- SOLO depende de reservaIds
-
-  const now = new Date();
-
-  const futuras = reservas
-    .filter(r => getReservaEndDate(r) >= now)
-    .sort((a, b) => getReservaEndDate(a).getTime() - getReservaEndDate(b).getTime());
-
-  const pasadas = reservas
-    .filter(r => getReservaEndDate(r) < now)
-    .sort((a, b) => getReservaEndDate(b).getTime() - getReservaEndDate(a).getTime());
+  const handleCancelar = async (id: string) => {
+    if (!confirm("¿Seguro que deseas cancelar esta reserva? La pista quedará libre de inmediato.")) return;
+    await reservasService.cancelarReserva(id);
+    fetchReservas();
+  };
 
   return (
-    <div className="flex flex-col items-center justify-start gap-4 min-h-screen w-full pb-10">
-      <div className="w-full mt-8 mb-2 px-2">
-        <div className="bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-900 dark:to-blue-800 rounded-lg shadow-lg p-6 text-white w-full">
-          <h1 className="text-2xl font-bold mb-2">Mis Reservas</h1>
-          <p className="text-blue-100 dark:text-blue-200">Aquí puedes ver las reservas que has realizado</p>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-white/10">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+            {isClub ? "Próximas Reservas del Club" : "Mis Reservas"}
+          </h1>
+          <p className="text-xs text-slate-500 mt-1">
+            {isClub
+              ? "Listado de reservas activas programadas en tus pistas ordenadas cronológicamente."
+              : "Gestiona tus pistas reservadas y horarios."}
+          </p>
         </div>
+        {isClub ? (
+          <Link
+            to="/app/profile"
+            className="text-xs font-bold text-white bg-slate-900 dark:bg-white dark:text-slate-900 hover:opacity-90 px-4 py-2 rounded-xl transition-all inline-flex items-center gap-1.5 self-start sm:self-auto"
+          >
+            Ir a Cuadrante de Pistas
+          </Link>
+        ) : (
+          <Link
+            to="/app/clubs"
+            className="text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-xl transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto"
+          >
+            Explorar Clubes y Reservar
+          </Link>
+        )}
       </div>
-      {(isFirstLoad || loading) && (
-        <SkeletonReservaList />
-      )}
-      {!loading && !isFirstLoad && reservas.length === 0 ? (
-        <div className="text-lg px-4 mt-8 text-gray-500 dark:text-gray-400">No tienes reservas.</div> 
+
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-pulse">
+          <div className="h-44 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+          <div className="h-44 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+        </div>
+      ) : reservas.length === 0 ? (
+        <div className="py-16 text-center">
+          <Calendar className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+            {isClub ? "No hay reservas próximas registradas" : "No tienes reservas activas"}
+          </p>
+          <p className="text-xs text-slate-400 mt-1">
+            {isClub
+              ? "Las nuevas reservas manuales o de jugadores aparecerán aquí ordenadas por fecha."
+              : "Encuentra un club y reserva tu pista para comenzar."}
+          </p>
+        </div>
       ) : (
-        !loading && !isFirstLoad && (
-          <div className="flex flex-col gap-6 w-full">
-            {/* Futuras (ordenadas de más cercana a más lejana) */}
-            {futuras.map(r => <ReservaCard key={r._id} r={r} vencida={false} />)}
-            {/* Pasadas (ordenadas de más reciente a menos) */}
-            {pasadas.length > 0 && (
-              <div className="w-full flex justify-center">
-                <div className="mt-8 mb-2 text-red-800 dark:text-red-400 font-semibold text-lg text-center">
-                  Reservas pasadas
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {reservas.map((r: any) => {
+            const isCancelada = r.estado === "cancelada";
+            const clientName = r.nombre_reserva_manual || r.user_name || "Reserva de usuario";
+            const clientPhone = r.telefono_reserva_manual || r.user_phone;
+
+            return (
+              <div
+                key={r.id}
+                className={`p-5 rounded-2xl border transition-all ${
+                  isCancelada
+                    ? "border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-white/5 opacity-60"
+                    : "border-slate-200 dark:border-white/10 bg-white dark:bg-[#12151E] shadow-sm hover:shadow-md"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3 mb-3">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-blue-500" />
+                      <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                        {r.pista_nombre || "Pista"}
+                      </h3>
+                    </div>
+                    {!isClub && (
+                      <p className="text-xs text-slate-500 font-medium mt-0.5">{r.club_name}</p>
+                    )}
+                  </div>
+                  <span
+                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                      isCancelada
+                        ? "bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400"
+                        : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
+                    }`}
+                  >
+                    {isCancelada ? "Cancelada" : "Confirmada"}
+                  </span>
                 </div>
+
+                <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-white/5">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{r.fecha}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <span>
+                      {r.hora_inicio} - {r.hora_fin}
+                    </span>
+                  </div>
+
+                  {isClub ? (
+                    <>
+                      <div className="flex items-center gap-2 pt-1">
+                        <User className="w-3.5 h-3.5 text-slate-400" />
+                        <span className="text-slate-900 dark:text-slate-100 font-semibold truncate">
+                          {clientName}
+                        </span>
+                      </div>
+                      {clientPhone && (
+                        <div className="flex items-center gap-2">
+                          <Phone className="w-3.5 h-3.5 text-slate-400" />
+                          <span>{clientPhone}</span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    r.club_direccion && (
+                      <div className="flex items-center gap-2">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        <span className="truncate">{r.club_direccion}</span>
+                      </div>
+                    )
+                  )}
+                </div>
+
+                {!isCancelada && (
+                  <div className="pt-4 mt-3 border-t border-slate-100 dark:border-white/5 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleCancelar(r.id)}
+                      className="text-xs font-semibold text-red-500 hover:text-red-600 inline-flex items-center gap-1.5 transition-colors py-1 px-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      Cancelar Reserva
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
-            {pasadas.map(r => <ReservaCard key={r._id} r={r} vencida={true} />)}
-          </div>
-        )
+            );
+          })}
+        </div>
       )}
     </div>
   );
 }
-export default Reservas;

@@ -1,86 +1,155 @@
-import { useContext, useState } from "react";
+import { useContext, useState, useRef, useEffect } from "react";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { AuthContext } from "../../context/AuthContext";
-import { Link } from "react-router-dom";
+import { authService } from "../../supabase/auth.service";
+import { User, LogOut, Trophy, Calendar, MapPin, ChevronDown, BookmarkCheck, CalendarDays } from "lucide-react";
 
-const navUser = [
-    { to: "/app/jugar", label: "Jugar" },
-    { to: "/app/chats", label: "Chats" },
-    { to: "/app/clubs", label: "Clubes" },
-    { to: "/app/mis-partidos", label: "Mis Partidos" },
-    { to: "/app/reservas", label: "Mis Reservas" },
-];
+export default function HeaderConLog() {
+  const { userData, setIsLoggedIn, setUserData, userType } = useContext(AuthContext)!;
+  const isClub = (userType as string) === "club" || (userType as string) === "club_admin" || userData?.role === "club_admin";
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
 
-const HeaderConLog = () => {
-    const { logout, userType } = useContext(AuthContext)!;
-    const [isHovered, setIsHovered] = useState(false);
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
-    return (
-        <div className="flex gap-1 items-center">
-            {/* Navegación usuario */}
-            {userType !== "club" && (
-                <nav className="flex gap-0 sm:gap-2 md:gap-4 items-center">
-                    {navUser.map((item) => (
-                        <Link key={item.to} to={item.to}>
-                            <button
-                                className="
-                  px-2 sm:px-3 py-2 rounded-md
-                  text-blue-700 dark:text-blue-200
-                  hover:bg-blue-100 dark:hover:bg-blue-800
-                  hover:text-blue-900 dark:hover:text-blue-400
-                  transition-all duration-200 font-medium
-                  text-sm sm:text-base
-                "
-                            >
-                                {item.label}
-                            </button>
-                        </Link>
-                    ))}
-                </nav>
-            )}
+  const handleLogout = async () => {
+    try {
+      await authService.logout();
+      setIsLoggedIn(false);
+      setUserData(null);
+      navigate("/sesion/login");
+    } catch (err) {
+      console.error("Error al cerrar sesión:", err);
+    }
+  };
 
-            {/* Navegación club */}
-            {userType === "club" && (
-                <Link to="/app/club-reservas">
-                    <button
-                        className="
-              px-3 py-2 rounded-md
-              text-blue-700 dark:text-blue-200
-              hover:bg-blue-100 dark:hover:bg-blue-800
-              hover:text-blue-900 dark:hover:text-blue-400
-              transition-all duration-200 font-medium
-              text-sm sm:text-base
-            "
-                    >
-                        Reservas
-                    </button>
-                </Link>
-            )}
+  // Rutas según rol: Club solo ve Reservas del club; Jugador ve el resto
+  const navLinks = isClub
+    ? [
+        { to: "/app/club-reservas", label: "Reservas", icon: CalendarDays }
+      ]
+    : [
+        { to: "/app/jugar", label: "Partidos", icon: Calendar },
+        { to: "/app/clubs", label: "Clubes", icon: MapPin },
+        { to: "/app/reservas", label: "Mis Reservas", icon: BookmarkCheck },
+        { to: "/app/mis-partidos", label: "Mis Partidos", icon: Trophy },
+      ];
 
-            {/* Perfil y Logout */}
-            <div
-                className="flex items-center gap-2 relative"
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
+  const userInitial = (userData?.name?.[0] || userData?.email?.[0] || (isClub ? "C" : "U")).toUpperCase();
+  const profileUrl = "/app/profile";
+
+  return (
+    <div className="flex items-center gap-2 sm:gap-6">
+      {/* NAVEGACIÓN PRINCIPAL */}
+      <nav className="hidden md:flex items-center gap-1">
+        {navLinks.map((link) => {
+          const isActive = location.pathname.startsWith(link.to);
+          const Icon = link.icon;
+          return (
+            <Link
+              key={link.to}
+              to={link.to}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                isActive
+                  ? "bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
+              }`}
             >
-                <section className="flex justify-center items-center">
-                    <Link to="/app/profile" className="group flex justify-center p-2 rounded-md drop-shadow-xl bg-blue-500 hover:bg-white hover:border-blue-500 border border-2 from-gray-800 to-black text-white font-semibold hover:rounded-[50%] transition-all duration-500 hover:from-[#331029] hover:to-[#310413]">
-                        <svg className="w-4 group-hover:text-blue-500 transition-colors" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><path fill="currentColor" d="M224 256A128 128 0 1 0 224 0a128 128 0 1 0 0 256zm-45.7 48C79.8 304 0 383.8 0 482.3C0 498.7 13.3 512 29.7 512l388.6 0c16.4 0 29.7-13.3 29.7-29.7C448 383.8 368.2 304 269.7 304l-91.4 0z" /></svg>
-                        <span className="pointer-events-none absolute opacity-0 group-hover:opacity-100 group-hover:text-gray-700 group-hover:text-sm group-hover:-translate-y-7 duration-750">
-                            Perfil
-                        </span>
-                    </Link>
-                </section>
-                <section className={`flex justify-center items-center transition-all duration-750 ${isHovered ? "opacity-100" : "opacity-0"} ${isHovered ? "translate-x-0" : "-translate-x-13"}  ${isHovered ? "rotate-x-0" : "-rotate-x-360"}`}>
-                    <Link to="/" onClick={logout} className="group flex justify-center p-2 rounded-md drop-shadow-xl bg-red-500 hover:bg-white hover:border-red-500 border border-2 from-gray-800 to-black text-white font-semibold hover:rounded-[50%] transition-all duration-500 hover:from-[#331029] hover:to-[#310413]">
-                        <svg className="w-4 group-hover:text-red-500 transition-colors" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="currentColor" d="M502.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-128-128c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L402.7 224 192 224c-17.7 0-32 14.3-32 32s14.3 32 32 32l210.7 0-73.4 73.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l128-128zM160 96c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 32C43 32 0 75 0 128L0 384c0 53 43 96 96 96l64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l64 0z" /></svg>
-                        <span className="pointer-events-none absolute opacity-0 group-hover:opacity-100 group-hover:text-gray-700 group-hover:text-sm group-hover:-translate-y-7 duration-750">
-                            Salir
-                        </span>
-                    </Link>
-                </section>
-            </div>
-        </div>
-    );
-};
+              <Icon className="w-4 h-4" />
+              {link.label}
+            </Link>
+          );
+        })}
+      </nav>
 
-export default HeaderConLog;
+      {/* DROPDOWN DE USUARIO */}
+      <div className="relative" ref={dropdownRef}>
+        <button
+          onClick={() => setDropdownOpen(!dropdownOpen)}
+          className="flex items-center gap-2.5 p-1.5 sm:px-3 sm:py-2 rounded-xl border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 transition-all bg-white dark:bg-[#12151E]"
+        >
+          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-sm overflow-hidden">
+            {userData?.avatar_url ? (
+              <img src={userData.avatar_url} alt="" className="w-full h-full object-cover" />
+            ) : (
+              userInitial
+            )}
+          </div>
+          <div className="hidden sm:flex flex-col text-left">
+            <span className="text-xs font-bold text-slate-900 dark:text-white max-w-[110px] truncate leading-tight">
+              {userData?.name || (isClub ? "Club" : "Jugador")}
+            </span>
+            {!isClub ? (
+              <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">
+                Nv. {userData?.level ?? "1.0"}
+              </span>
+            ) : (
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                Club Admin
+              </span>
+            )}
+          </div>
+          <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
+        </button>
+
+        {dropdownOpen && (
+          <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-white dark:bg-[#12151E] border border-slate-200 dark:border-white/10 shadow-2xl py-2 z-50">
+            <div className="px-4 py-2.5 border-b border-slate-100 dark:border-white/5">
+              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                {userData?.name || (isClub ? "Club PadelHere" : "Jugador PadelHere")}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {userData?.email}
+              </p>
+            </div>
+
+            <div className="py-1">
+              <div className="md:hidden border-b border-slate-100 dark:border-white/5 pb-1 mb-1">
+                {navLinks.map((link) => (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    onClick={() => setDropdownOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5"
+                  >
+                    <link.icon className="w-4 h-4 text-slate-400" />
+                    {link.label}
+                  </Link>
+                ))}
+              </div>
+
+              <Link
+                to={profileUrl}
+                onClick={() => setDropdownOpen(false)}
+                className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors"
+              >
+                <User className="w-4 h-4 text-slate-400" />
+                {isClub ? "Panel del Club" : "Mi Perfil"}
+              </Link>
+            </div>
+
+            <div className="pt-1 border-t border-slate-100 dark:border-white/5">
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-2.5 w-full px-4 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                Cerrar sesión
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,194 +1,334 @@
-import { useEffect, useState } from "react"
-import { useParams } from "react-router-dom"
-import { ExternalLink, MapPin, Phone } from "lucide-react"
-import DefaultAvatar from "../Profile/DefaultAvatar"
-import Pistas from "../Profile/Club/Pistas"
-import { apiClient } from '../../api/apiClient';
+import { useEffect, useState, useContext } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { clubsService } from '../../supabase/clubs.service';
+import { reservasService, ReservaItem } from '../../supabase/reservas.service';
+import { AuthContext } from '../../context/AuthContext';
+import { supabase } from '../../supabase/client';
+import { MapPin, Phone, Mail, ChevronLeft, Calendar, Clock, CheckCircle2 } from 'lucide-react';
 
-type Club = {
-  id: string
-  name: string
-  desc?: string
-  direccion?: string
-  email?: string
-  tel?: string | number
-  img_perfil?: string // base64 string
-}
+const DEFAULT_HOURS = [
+  "09:00 - 10:30",
+  "10:30 - 12:00",
+  "12:00 - 13:30",
+  "16:00 - 17:30",
+  "17:30 - 19:00",
+  "19:00 - 20:30",
+  "20:30 - 22:00"
+];
 
-const ClubView = () => {
-  const { club_id } = useParams<{ club_id: string }>()
-  const [club, setClub] = useState<Club | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+export default function ClubView() {
+  const { club_id } = useParams<{ club_id: string }>();
+  const { userData } = useContext(AuthContext)!;
+  const [club, setClub] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Fecha seleccionada (hoy por defecto)
+  const todayStr = new Date().toISOString().split("T")[0];
+  const [selectedFecha, setSelectedFecha] = useState<string>(todayStr);
+  const [selectedPistaId, setSelectedPistaId] = useState<string>("");
+  const [reservasExistentes, setReservasExistentes] = useState<ReservaItem[]>([]);
+  const [selectedFranja, setSelectedFranja] = useState<string | null>(null);
+  const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [bookingError, setBookingError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!club_id) return
-    apiClient.request<Club>(`/club/all-clubs/${club_id}`)
-      .then((data: Club) => {
-        if ((data as any)._id && !data.id) data.id = (data as any)._id
-        setClub(data)
-        setLoading(false)
-      })
-      .catch(err => {
-        setError(err.message)
-        setLoading(false)
-      })
-  }, [club_id])
+    const fetchClub = async () => {
+      if (!club_id) return;
+      setLoading(true);
+      try {
+        const data = await clubsService.getClubById(club_id);
+        setClub(data);
+        if (data?.pistas?.length) {
+          setSelectedPistaId(data.pistas[0].id);
+        }
+      } catch (err) {
+        console.error("Error al cargar club:", err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchClub();
+  }, [club_id]);
 
-  // Loader si los datos no están aún cargados
+  useEffect(() => {
+    if (!club_id || !selectedFecha) return;
+
+    const reload = () => {
+      reservasService.getReservasByClubAndDate(club_id, selectedFecha).then(setReservasExistentes);
+    };
+
+    reload();
+
+    const channel = supabase
+      .channel(`club-reservas-${club_id}-${selectedFecha}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "reservas",
+          filter: `club_id=eq.${club_id}`
+        },
+        () => reload()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [club_id, selectedFecha, bookingSuccess]);
+
+  const handleConfirmReserva = async () => {
+    if (!club || !selectedFranja || !userData?.id || !selectedPistaId) return;
+    setSubmitting(true);
+    setBookingError("");
+
+    const [inicio, fin] = selectedFranja.split(" - ");
+    const freshReservas = await reservasService.getReservasByClubAndDate(club.id, selectedFecha);
+    const isTaken = freshReservas.some(
+      r => r.pista_id === selectedPistaId && r.hora_inicio === inicio && r.estado === "confirmada"
+    );
+
+    if (isTaken) {
+      setBookingError("Esta pista acaba de ser reservada.");
+      setReservasExistentes(freshReservas);
+      setSubmitting(false);
+      return;
+    }
+
+    const pista = club.pistas?.find((p: any) => p.id === selectedPistaId);
+
+    try {
+      await reservasService.crearReserva({
+        user_id: userData.id,
+        club_id: club.id,
+        club_name: club.name,
+        club_direccion: club.direccion,
+        club_tel: club.tel,
+        pista_id: selectedPistaId,
+        pista_nombre: pista?.nombre || "Pista",
+        fecha: selectedFecha,
+        hora_inicio: inicio,
+        hora_fin: fin
+      });
+      setBookingSuccess(true);
+      setSelectedFranja(null);
+      setTimeout(() => setBookingSuccess(false), 4000);
+    } catch {
+      setBookingError("Error al confirmar reserva.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (loading) {
     return (
-      <main className="w-full">
-        <section className="p-6 pb-0 mb-8 flex flex-col animate-pulse">
-          {/* Avatar y datos del club */}
-          <div className="flex gap-12 items-center mb-4 w-1/2 mx-auto">
-            <div className="relative">
-              <div className="w-28 h-28 rounded-full bg-gray-200 dark:bg-gray-700" />
-            </div>
-            <div className="flex flex-col gap-2">
-              <div className="h-8 w-40 bg-gray-200 dark:bg-gray-700 rounded mb-2" />
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 bg-gray-200 dark:bg-gray-700 rounded-full" />
-                <div className="h-4 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 bg-gray-200 dark:bg-gray-700 rounded-full" />
-                <div className="h-4 w-24 bg-gray-200 dark:bg-gray-700 rounded" />
-              </div>
-            </div>
-          </div>
-
-          {/* Iframe mapa skeleton */}
-          <div className="w-8/10 mx-auto mb-8 mt-2">
-            <div className="w-full h-48 rounded-lg shadow-lg overflow-hidden border border-blue-600 dark:border-blue-900 bg-gray-200 dark:bg-gray-700" />
-            <div className="mt-2 flex items-center justify-between">
-              <div className="h-4 w-2/5 bg-gray-200 dark:bg-gray-700 rounded" />
-              <div className="h-4 w-20 bg-gray-200 dark:bg-gray-700 rounded" />
-            </div>
-          </div>
-
-          {/* Skeleton Pistas (imitando varios DayRow) */}
-          <div className="container mx-auto pr-6 animate-pulse">
-            <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-6 mt-6" />
-            <div className="flex gap-4 mb-8">
-              <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-              <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-              <div className="h-10 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-            </div>
-            <div className="h-14 bg-gray-200 dark:bg-gray-700 rounded w-48 mb-6 mt-6" />
-            <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-6 mt-6" />
-            <div className="flex items-center justify-between my-2 px-2" >
-              <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-36" />
-              <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-48" />
-              <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-36" />
-            </div>
-            <div className="bg-white dark:bg-gray-900 rounded-lg shadow border-blue-400 dark:border-blue-900 p-6">
-              {[...Array(7)].map((_, idx) => (
-                <div key={idx} className="flex items-center gap-2 mb-2 overflow-hidden">
-                  <div className="w-24 h-5 bg-gray-200 dark:bg-gray-800 rounded" />
-                  {[...Array(7)].map((_, idy) => (
-                    <div key={idy} className="min-w-30 h-8 bg-gray-200 dark:bg-gray-800 rounded-md" />
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      </main>
-    )
+      <div className="max-w-5xl mx-auto py-12 px-4 animate-pulse space-y-6">
+        <div className="h-44 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+        <div className="h-64 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+      </div>
+    );
   }
-  if (error) {
-    return (
-      <main className="h-[75vh] w-full flex justify-center items-center">
-        <div className="text-red-400 dark:text-red-300">{error}</div>
-      </main>
-    )
-  }
+
   if (!club) {
     return (
-      <main className="h-[75vh] w-full flex justify-center items-center">
-        <div className="text-gray-400 dark:text-gray-500">Club no encontrado</div>
-      </main>
-    )
-  }
-
-  const getProfilePictureSrc = () => {
-    if (club.img_perfil) {
-      return `data:image/jpeg;base64,${club.img_perfil}`
-    }
-    return ""
+      <div className="max-w-md mx-auto text-center py-16 px-4">
+        <h2 className="text-xl font-bold text-slate-900 dark:text-white">Club no encontrado</h2>
+        <Link to="/app/clubs" className="text-sm text-blue-600 mt-3 inline-block">
+          Volver a Clubes
+        </Link>
+      </div>
+    );
   }
 
   return (
-    <main className="min-h-[calc(100vh-4rem)] pb-4 w-full">
-      <section className="p-6 pb-0 mb-8 flex flex-col relative">
-        <div className="flex flex-col lg:flex-row gap-4 lg:gap-12 items-center mb-2 w-1/2 mx-auto">
-          <div className="relative">
-            {getProfilePictureSrc() === "" ? (
-              <DefaultAvatar className="w-28 p-0 h-28 rounded-full" />
-            ) : (
-              <img
-                className="w-28 h-28 rounded-full object-cover"
-                src={getProfilePictureSrc()}
-                alt="Logo del club"
-              />
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <Link to="/app/clubs" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-blue-600 transition-colors">
+        <ChevronLeft className="w-4 h-4" />
+        Volver a Clubes
+      </Link>
+
+      {/* INFORMACIÓN DEL CLUB */}
+      <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden shadow-sm">
+        {club.banner_url && (
+          <div className="h-44 w-full overflow-hidden bg-slate-100 dark:bg-white/5">
+            <img src={club.banner_url} alt="" className="w-full h-full object-cover" />
+          </div>
+        )}
+        <div className="p-6 sm:p-8 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {club.name}
+              </h1>
+              {club.ciudad && <p className="text-sm text-slate-500">{club.ciudad}</p>}
+            </div>
+            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60">
+              Verificado
+            </span>
+          </div>
+
+          {club.desc_club && (
+            <p className="text-sm text-slate-600 dark:text-slate-400">{club.desc_club}</p>
+          )}
+
+          <div className="flex flex-wrap gap-4 pt-2 text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-white/5">
+            {club.direccion && (
+              <span className="flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-slate-400" />
+                {club.direccion}
+              </span>
+            )}
+            {club.tel && (
+              <span className="flex items-center gap-1.5">
+                <Phone className="w-4 h-4 text-slate-400" />
+                {club.tel}
+              </span>
+            )}
+            {club.email && (
+              <span className="flex items-center gap-1.5">
+                <Mail className="w-4 h-4 text-slate-400" />
+                {club.email}
+              </span>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* PANEL DE RESERVAS */}
+      <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-white/5 pb-5">
           <div>
-            <h2 className="text-3xl font-bold text-gray-800 dark:text-gray-100">{club.name}</h2>
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-300 text-sm mb-1">
-              <MapPin size={16} />
-              <span>{club.direccion}</span>
-            </div>
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-300 text-sm">
-              <Phone size={16} />
-              <span>{club.tel}</span>
-            </div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-blue-600" />
+              Cuadrante de Pistas y Horarios
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">Selecciona el día en el calendario y haz clic en la hora que quieras reservar.</p>
           </div>
-        </div>
 
-        {/* Descripción */}
-        <div className="flex justify-center items-center gap-4 mb-8">
-          <p className="text-gray-600 dark:text-gray-200 max-w-130">
-            {club.desc
-              ? club.desc
-              : "Este club aún no tiene una descripción pública."}
-          </p>
-        </div>
-
-        {/* Mapa */}
-        <div className="w-8/10 mx-auto mb-8 mt-2">
-          <div className="w-full h-48 rounded-lg shadow-lg overflow-hidden border border-blue-600 dark:border-blue-900">
-            <iframe
-              src={`https://maps.google.com/maps?q=${encodeURIComponent(club.direccion || "")}&t=&z=16&ie=UTF8&iwloc=&output=embed`}
-              width="100%"
-              height="100%"
-              style={{ border: 0 }}
-              allowFullScreen
-              loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
-              title={`Ubicación de ${club.name}`}
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500">Fecha:</span>
+            <input
+              type="date"
+              value={selectedFecha}
+              min={todayStr}
+              onChange={(e) => setSelectedFecha(e.target.value)}
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-[#161A26] text-slate-800 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
-          <div className="mt-2 flex items-center justify-between">
-            <p className="text-gray-600 dark:text-gray-300 text-sm">{club.direccion}</p>
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(club.direccion || "")}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 text-sm font-medium transition-colors flex items-center gap-1"
-            >
-              <span>Ver en Maps</span>
-              <ExternalLink size={14} />
-            </a>
+        </div>
+
+        {bookingSuccess && (
+          <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            ¡Pista reservada con éxito! Puedes verla en <Link to="/app/reservas" className="underline font-bold ml-1">Mis Reservas</Link>.
+          </div>
+        )}
+
+        {bookingError && (
+          <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-semibold">
+            {bookingError}
+          </div>
+        )}
+
+        {/* SELECTOR DE PISTAS */}
+        <div>
+          <label className="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wider">Pistas Disponibles</label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {club.pistas?.map((p: any) => {
+              const isSelected = selectedPistaId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setSelectedPistaId(p.id)}
+                  type="button"
+                  className={`p-3.5 rounded-xl border text-left transition-all ${
+                    isSelected
+                      ? "border-blue-500 bg-blue-50/60 dark:bg-blue-950/40 shadow-sm"
+                      : "border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-[#161A26] hover:border-slate-300"
+                  }`}
+                >
+                  <p className={`text-xs font-bold ${isSelected ? "text-blue-600 dark:text-blue-400" : "text-slate-900 dark:text-white"}`}>
+                    {p.nombre}
+                  </p>
+                  <p className="text-[11px] text-slate-500 capitalize mt-0.5">
+                    {p.tipo} &bull; {p.techada ? "Cubierta" : "Exterior"}
+                  </p>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Pistas */}
-        <Pistas clubId={club.id} />
-      </section>
-    </main>
-  )
-}
+        {/* FILA DE HORARIOS DISPONIBLES */}
+        <div>
+          <label className="block text-xs font-bold text-slate-500 mb-2 uppercase tracking-wider">Horarios del Día ({selectedFecha})</label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+            {DEFAULT_HOURS.map((franja) => {
+              const [inicio] = franja.split(" - ");
+              const isOccupied = reservasExistentes.some(
+                r => r.pista_id === selectedPistaId && r.hora_inicio === inicio && r.estado === "confirmada"
+              );
 
-export default ClubView
+              return (
+                <button
+                  key={franja}
+                  disabled={isOccupied}
+                  onClick={() => {
+                    setBookingError("");
+                    setSelectedFranja(franja);
+                  }}
+                  type="button"
+                  className={`py-3 px-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 ${
+                    isOccupied
+                      ? "border-slate-200 dark:border-white/5 bg-slate-100 dark:bg-white/5 opacity-50 cursor-not-allowed"
+                      : "border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#161A26] hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                  }`}
+                >
+                  <Clock className={`w-3.5 h-3.5 ${isOccupied ? "text-slate-400" : "text-blue-500"}`} />
+                  <span className={`text-xs font-bold ${isOccupied ? "text-slate-400 line-through" : "text-slate-800 dark:text-white"}`}>
+                    {franja}
+                  </span>
+                  <span className="text-[10px] text-slate-500">{isOccupied ? "Ocupada" : "Libre"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* MODAL DE CONFIRMACIÓN */}
+      {selectedFranja && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-6 max-w-sm w-full space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">Confirmar Reserva</h3>
+            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#161A26] p-4 rounded-xl border border-slate-200 dark:border-white/5">
+              <p><strong className="text-slate-900 dark:text-white">Club:</strong> {club.name}</p>
+              <p><strong className="text-slate-900 dark:text-white">Pista:</strong> {club.pistas?.find((p: any) => p.id === selectedPistaId)?.nombre}</p>
+              <p><strong className="text-slate-900 dark:text-white">Fecha:</strong> {selectedFecha}</p>
+              <p><strong className="text-slate-900 dark:text-white">Horario:</strong> {selectedFranja}</p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setSelectedFranja(null)}
+                className="flex-1 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmReserva}
+                className="flex-1 py-2 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+              >
+                {submitting ? "Confirmando..." : "Confirmar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

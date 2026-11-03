@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useContext } from "react";
 import GoogleAuth from "../OAuth2/GoogleAuth";
 import { Link, useNavigate } from "react-router-dom";
 import { useFormField, validateEmail, validatePassword } from "../../hooks/useFormHooks";
-import { useContext } from "react";
 import { AuthContext } from "../../context/AuthContext";
-import { apiClient } from "../../api/apiClient";
+import { authService } from "../../supabase/auth.service";
 
 const Login = () => {
     const emailField = useFormField<string>("", validateEmail);
@@ -12,20 +11,14 @@ const Login = () => {
     const [isPasswordVisible, setPasswordVisible] = useState(false);
     const noLoginElement = useRef<HTMLParagraphElement>(null);
     const navigate = useNavigate();
-    const [isClub, setIsClub] = useState(false);
 
-    const { login, isLoggedIn, loading } = useContext(AuthContext)!;
+    const { isLoggedIn, loading, userType } = useContext(AuthContext)!;
 
     useEffect(() => {
-        if (isLoggedIn) {
-            if (!loading)
-                navigate('/app', { replace: true });
+        if (isLoggedIn && !loading) {
+            navigate(userType === "club" ? "/app/profile" : "/app", { replace: true });
         }
-    }, []);
-
-    const handleToggle = () => {
-        setIsClub(!isClub);
-    };
+    }, [isLoggedIn, loading, userType, navigate]);
 
     const toggleVisibility = () => {
         setPasswordVisible((prev) => !prev);
@@ -39,31 +32,19 @@ const Login = () => {
             if (!email || !password) {
                 noLoginElement.current.textContent = 'Por favor rellena todos los campos';
                 return;
-            } else {
-                noLoginElement.current.textContent = '';
             }
+            noLoginElement.current.textContent = '';
         }
 
         if (emailField.error || passwordField.error) return;
 
         try {
-            const data = await apiClient.request<{ token: string }>(`${isClub ? "/club" : "/usuario"}/login`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ email, password }),
-            });
-
-            if (data.token) {
-                login(data.token);
-                if (!loading && isLoggedIn)
-                    navigate(isClub ? "/app/profile" : "/app");
-            }
-        } catch (error) {
+            await authService.login(email, password);
+        } catch (error: any) {
             console.error("Error during login:", error);
-            if (noLoginElement.current)
-                noLoginElement.current.textContent = 'Usuario o contraseña no válido';
+            if (noLoginElement.current) {
+                noLoginElement.current.textContent = error.message || 'Usuario o contraseña no válido';
+            }
         }
     };
 
@@ -78,7 +59,6 @@ const Login = () => {
                         handleLogin();
                     }}
                 >
-                    {/* EMAIL */}
                     <div className="mb-4 flex flex-col items-center">
                         <label htmlFor="email" className="w-full block text-sm font-medium text-gray-700 dark:text-gray-200">
                             Correo Electrónico
@@ -92,17 +72,12 @@ const Login = () => {
                                 className="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-900 dark:text-gray-100 sm:text-sm transition-colors duration-200"
                             />
                             <span className="p-2">
-                                {emailField.error ? (
-                                    <ErrorIcon />
-                                ) : emailField.value ? (
-                                    <SuccessIcon />
-                                ) : null}
+                                {emailField.error ? <ErrorIcon /> : emailField.value ? <SuccessIcon /> : null}
                             </span>
                         </div>
                         {emailField.error && <p className="w-full text-red-500 text-sm mt-1">{emailField.error}</p>}
                     </div>
 
-                    {/* PASSWORD */}
                     <div className="mb-6 flex flex-col items-center">
                         <label htmlFor="password" className="w-full block text-sm font-medium text-gray-700 dark:text-gray-200">
                             Contraseña
@@ -126,63 +101,40 @@ const Login = () => {
                                 </button>
                             </div>
                             <span className="p-2">
-                                {passwordField.error ? (
-                                    <ErrorIcon />
-                                ) : passwordField.value ? (
-                                    <SuccessIcon />
-                                ) : null}
+                                {passwordField.error ? <ErrorIcon /> : passwordField.value ? <SuccessIcon /> : null}
                             </span>
                         </div>
                         {passwordField.error && <p className="w-full text-red-500 text-sm mt-1">{passwordField.error}</p>}
                     </div>
-                    <div className="mb-4 justify-center gap-2 flex items-center">
-                        <p className="text-gray-800 dark:text-gray-200">¿Eres un Club?</p>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                            <input type="checkbox" checked={isClub} onChange={handleToggle} className="sr-only peer" />
-                            <div className={`ring-0 rounded-full outline-none duration-300 w-6 h-6 shadow-md flex items-center justify-center relative ${isClub ? 'bg-emerald-500' : 'bg-rose-400'}`}>
-                                {/* ❌ SVG - visible cuando NO está marcado */}
-                                <svg xmlns="http://www.w3.org/2000/svg" className={`w-5 h-5 text-white transition-opacity duration-200 absolute ${isClub ? 'opacity-0' : 'opacity-100'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" >
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
 
-                                {/* ✔️ SVG - visible cuando SÍ está marcado */}
-                                <svg xmlns="http://www.w3.org/2000/svg" className={`w-5 h-5 text-white transition-opacity duration-200 absolute ${isClub ? 'opacity-100' : 'opacity-0'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                                </svg>
-                            </div>
-                        </label>
-                    </div>
                     <button
                         type="submit"
-                        className="w-full bg-indigo-600 dark:bg-blue-700 text-white py-2 px-4 rounded-md hover:bg-indigo-700 dark:hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-blue-400 focus:ring-offset-2 transition-colors duration-200"
+                        className="w-full bg-indigo-600 dark:bg-blue-700 text-white py-2 px-4 rounded-md hover:bg-indigo-700 dark:hover:bg-blue-800 transition-colors duration-200"
                     >
                         Iniciar Sesión
                     </button>
                 </form>
 
-                {/* Otras opciones */}
-                <div className="flex items-center mt-2">
+                <div className="flex items-center mt-4">
                     <hr className="my-2 w-full border-gray-300 dark:border-gray-700" />
                     <p className="text-center w-full text-sm text-gray-600 dark:text-gray-300 mx-1">o continua con</p>
                     <hr className="my-2 w-full border-gray-300 dark:border-gray-700" />
                 </div>
-                <p className="text-center w-full text-sm text-gray-600 dark:text-gray-400">no disponible para clubs</p>
                 <div className="mt-2 flex items-center justify-center w-full">
                     <GoogleAuth />
                 </div>
 
-                {/* Links de ayuda */}
-                <div className="mt-6 flex flex-col gap-4">
+                <div className="mt-6 flex flex-col gap-3">
                     <p className="text-center text-sm text-gray-600 dark:text-gray-300">
                         ¿No tienes una cuenta?{" "}
-                        <Link to={"/sesion/register"} className="text-indigo-600 dark:text-blue-400 hover:text-indigo-500 dark:hover:text-blue-200 font-semibold">
+                        <Link to={"/sesion/register"} className="text-indigo-600 dark:text-blue-400 hover:text-indigo-500 font-semibold">
                             Regístrate
                         </Link>
                     </p>
                     <p className="text-center text-sm text-gray-600 dark:text-gray-300">
-                        ¿Olvidaste tu contraseña?{" "}
-                        <Link to={"/sesion/recover"} className="text-indigo-600 dark:text-blue-400 hover:text-indigo-500 dark:hover:text-blue-200 font-semibold">
-                            Recuperar
+                        ¿Gestionas un club?{" "}
+                        <Link to={"/sesion/solicitud-club"} className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold">
+                            Solicita alta de club
                         </Link>
                     </p>
                 </div>
@@ -191,10 +143,9 @@ const Login = () => {
     );
 };
 
-// Iconos reutilizables
 const ErrorIcon = () => (
     <span className="text-red-500">
-        <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 text-red-500 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M6 18L18 6M6 6l12 12" />
         </svg>
     </span>
@@ -202,7 +153,7 @@ const ErrorIcon = () => (
 
 const SuccessIcon = () => (
     <span className="text-green-500">
-        <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 text-green-500 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
         </svg>
     </span>

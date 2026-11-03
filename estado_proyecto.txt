@@ -1,0 +1,254 @@
+============================================================
+ 1. ESTRUCTURA DE DIRECTORIOS (FRONTEND Y BACKEND)
+============================================================
+
+============================================================
+ 2. RUTAS Y SERVICIOS DE AUTENTICACIÓN / USUARIOS (BACKEND)
+============================================================
+--- Archivo: api/routes/usuario_router.py ---
+from fastapi import APIRouter, UploadFile, File, Form, Depends
+from controllers import usuario_controller
+from database.models.usuario import User
+from pydantic import EmailStr, BaseModel
+from fastapi.security import OAuth2AuthorizationCodeBearer, OAuth2PasswordBearer
+
+usu_router = APIRouter()
+
+oauth2_scheme = OAuth2AuthorizationCodeBearer(
+    authorizationUrl="https://accounts.google.com/o/oauth2/auth",
+    tokenUrl="https://oauth2.googleapis.com/token"
+)
+
+oauth2_scheme_password = OAuth2PasswordBearer(tokenUrl="token")
+
+class GoogleLoginRequest(BaseModel):
+    token: str
+
+@usu_router.post("/login")
+async def login_user(login_request: dict):
+    return await usuario_controller.login_controller(login_request)
+
+@usu_router.post('/register')
+async def create_user(user: User):
+    return await usuario_controller.create_user_controller(user)
+
+@usu_router.get('/recover')
+async def recover_pass(email: EmailStr):
+    # return {'email': email}
+    return await usuario_controller.recover_password_controller(email)
+
+@usu_router.get('/passcode')
+async def get_passcode(email: EmailStr):
+    return await usuario_controller.get_passcode_controller(email)
+
+class ChangePasswordRequest(BaseModel):
+    email: EmailStr
+    passcode: str
+    new_password: str
+
+@usu_router.post('/changePassword')
+async def change_password(request: ChangePasswordRequest):
+    return await usuario_controller.change_password_service(request.email, request.passcode, request.new_password)
+
+@usu_router.get("/verify-jwt")
+
+--- Archivo: api/database/models/usuario.py ---
+from pydantic import BaseModel, Field, EmailStr, field_validator
+from typing import Optional
+import re
+import bcrypt
+from bson import ObjectId
+
+class PyObjectId(ObjectId):
+    @classmethod
+    def __get_validators__(cls):
+        yield cls.validate
+
+    @classmethod
+    def validate(cls, v, info=None):  # <-- Añadido info para compatibilidad pydantic v2
+        if not ObjectId.is_valid(v):
+            raise ValueError("Invalid ObjectId")
+        return ObjectId(str(v))
+
+class User(BaseModel):
+    name: str = Field(...)
+    email: EmailStr = Field(...)
+    password: Optional[str] = Field(default=None)  # <-- Ahora es opcional y por defecto None
+    tel: Optional[int] = None
+    img_perfil: Optional[bytes] = None
+    desc: Optional[str] = None
+    level: float = Field(default=0)
+    reservas: Optional[list] = Field(default_factory=list)
+    deleted: bool = Field(default=False)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: Optional[str]) -> Optional[str]:
+        """ Valida que la contraseña tenga al menos una mayúscula, un número y un carácter especial """
+        # Solo valida si existe (no para usuarios OAuth)
+        if value is not None:
+            if not (re.search(r"[A-Z]", value) and re.search(r"\d", value) and re.search(r"[!@#$%^&*(),.?\":{}|<>]", value)):
+                raise ValueError("La contraseña debe contener al menos una letra mayúscula, un número y un carácter especial.")
+        return value
+
+    def hash_password(self):
+        """ Hashea la contraseña antes de almacenarla """
+        if self.password is not None:
+            self.password = bcrypt.hashpw(self.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+    def verify_password(self, plain_password: str) -> bool:
+        """ Verifica si la contraseña proporcionada coincide con el hash almacenado """
+
+--- Archivo: api/services/usuario_service.py ---
+from database.db import user_collection, club_collection
+from database.models.usuario import User
+from pydantic import BaseModel
+from fastapi import HTTPException
+from datetime import timedelta, timezone
+from utils.token_utils import create_access_token
+import random
+from datetime import datetime
+from fastapi import Request, status
+from jwt import InvalidTokenError
+import jwt
+from config import SECRET_KEY, ALGORITHM
+from database.db import club_collection
+import base64
+from bson import ObjectId
+from google.oauth2 import id_token
+from google.auth.transport import requests
+from config import GOOGLE_CLIENT_ID
+
+
+class GoogleToken(BaseModel):
+    token: str
+
+
+def clean_user_reservas(user):
+    """
+    Recibe un usuario con reservas pobladas (cada reserva tiene 'pista' y cada 'pista' tiene 'club'),
+    y devuelve una lista de reservas con solo los campos necesarios:
+    - De la reserva: day, from, to
+    - De la pista: name
+    - Del club: name, direccion, tel
+    """
+    cleaned_reservas = []
+    for reserva in user.get("reservas", []):
+        pista = reserva.get("pista", {})
+        club = pista.get("club", {})
+        cleaned_reservas.append({
+            "day": reserva.get("day"),
+            "from": reserva.get("from"),
+            "to": reserva.get("to"),
+            "pista": pista.get("name"),
+            "club": {
+                "name": club.get("name"),
+                "direccion": club.get("direccion"),
+                "tel": club.get("tel"),
+
+--- Archivo: api/controllers/usuario_controller.py ---
+from fastapi import HTTPException, status
+from services.usuario_service import create_user, get_one_user, login_user_service, recover_pass_service, get_passcode_recover, change_password_service, verify_jwt_service, get_one_user_by_tel, update_profile_picture_service, update_desc_service, update_level_service, add_reserva_id_to_user, get_user_by_id, get_google_user, delete_user_service
+from database.models.usuario import User
+from pydantic import EmailStr
+import jwt
+from utils.token_utils import SECRET_KEY, ALGORITHM
+
+
+async def create_user_controller(usuario: User):
+    # Verifica si el usuario ya existe
+    existing_user = await get_one_user(usuario.email)
+    if (existing_user):
+        raise HTTPException(status_code=400, detail="El usuario ya existe")
+
+    # Verifica si el teléfono ya está registrado
+    existing_user_by_phone = await get_one_user_by_tel(usuario.tel)
+    if (existing_user_by_phone):
+        raise HTTPException(
+            status_code=400, detail="El número de teléfono ya está registrado")
+
+    # Crea el usuario
+    created_user = await create_user(usuario)
+    if not created_user:  # Verifica el resultado de create_user
+        raise HTTPException(status_code=500, detail="Error: Usuario no creado")
+
+    # Inicia sesión automáticamente después de crear el usuario
+    login_request = {"email": usuario.email, "password": usuario.password}
+    return await login_controller(login_request)
+
+
+async def get_one_user_controller(email: EmailStr):
+    user = await get_one_user(email)
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    return user
+
+
+async def login_controller(login_request):
+    user = await login_user_service(login_request["email"], login_request["password"])
+    if not user:
+        raise HTTPException(
+            status_code=401, detail="Invalid email or password")
+    return {"token": user["access_token"]}
+
+
+
+
+============================================================
+ 3. CONVENCIONES EN EL FRONTEND (CLIENTE API / AUTH)
+============================================================
+
+============================================================
+ 4. MODELO DE PARTIDO Y RESULTADO (BACKEND COMPLETO)
+============================================================
+from pydantic import BaseModel, Field, field_validator
+from typing import Optional, Literal
+from bson import ObjectId
+
+class PyObjectId(ObjectId):
+    @classmethod
+    def __get_validators__(cls):
+        yield cls.validate
+
+    @classmethod
+    def validate(cls, v):
+        if not ObjectId.is_valid(v):
+            raise ValueError("Invalid ObjectId")
+        return ObjectId(v)
+
+class PartidoResultado(BaseModel):
+    estado: Literal["pendiente_confirmacion", "confirmado", "rechazado"] = Field(..., description="Estado del resultado")
+    propuesto_por: str = Field(..., description="ID del usuario que propone el resultado")
+    resultado: str = Field(..., description="Detalle del resultado, formato libre (ej: 6-3 3-6 7-5)")
+    confirmado_por: Optional[str] = Field(None, description="ID del usuario que confirma el resultado")
+    confirmado: Optional[bool] = Field(False, description="¿Ha sido confirmado el resultado?")
+    rechazado_por: Optional[str] = Field(None, description="ID del usuario que rechaza el resultado")
+    fecha_propuesta: Optional[str] = Field(None, description="Fecha de la propuesta del resultado")
+    fecha_confirmacion: Optional[str] = Field(None, description="Fecha de la confirmación del resultado")
+    fecha_rechazo: Optional[str] = Field(None, description="Fecha del rechazo del resultado")
+
+class Partido(BaseModel):
+    id: Optional[PyObjectId] = Field(alias="_id", default=None)
+    localizacion: str = Field(..., min_length=2, max_length=100)
+    fecha: str = Field(..., regex=r"^\d{4}-\d{2}-\d{2}$")  # YYYY-MM-DD
+    hora: str = Field(..., regex=r"^\d{2}:\d{2}$")          # HH:MM
+    created_by: PyObjectId = Field(...)
+    pareja1_jugador1: Optional[str] = Field(default=None, description="ID del usuario en esta posición")
+    pareja1_jugador2: Optional[str] = Field(default=None, description="ID del usuario en esta posición")
+    pareja2_jugador1: Optional[str] = Field(default=None, description="ID del usuario en esta posición")
+    pareja2_jugador2: Optional[str] = Field(default=None, description="ID del usuario en esta posición")
+    resultado: Optional[PartidoResultado] = Field(default=None, description="Resultado del partido con validación")
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+    @field_validator("localizacion")
+    @classmethod
+    def validate_localizacion(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("La localización no puede estar vacía")
+        return value
+
+    class Config:
+        validate_by_name = True
+        arbitrary_types_allowed = True
+        json_encoders = {ObjectId: str}

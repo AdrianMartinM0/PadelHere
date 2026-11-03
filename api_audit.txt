@@ -1,0 +1,423 @@
+============================================================
+ 1. RESUMEN DE ARCHIVOS EN /api
+============================================================
+api/config.py
+api/controllers/chat_controller.py
+api/controllers/club_controller.py
+api/controllers/history_level_controller.py
+api/controllers/__init__.py
+api/controllers/mensaje_controller.py
+api/controllers/partido_controller.py
+api/controllers/pista_controller.py
+api/controllers/reserva_controller.py
+api/controllers/usuario_controller.py
+api/database/db.py
+api/database/__init__.py
+api/database/models/chat.py
+api/database/models/club.py
+api/database/models/history_level.py
+api/database/models/__init__.py
+api/database/models/mensaje.py
+api/database/models/partido.py
+api/database/models/pista.py
+api/database/models/reserva.py
+api/database/models/usuario.py
+api/.env.example
+api/__init__.py
+api/main.py
+api/pytest.ini
+api/requirements.txt
+api/routes/api_router.py
+api/routes/chat_router.py
+api/routes/club_router.py
+api/routes/history_level_router.py
+api/routes/__init__.py
+api/routes/mensaje_router.py
+api/routes/partido_router.py
+api/routes/pista_router.py
+api/routes/reserva_router.py
+api/routes/usuario_router.py
+api/services/chat_service.py
+api/services/club_service.py
+api/services/history_level_service.py
+api/services/__init__.py
+api/services/mensaje_service.py
+api/services/partido_service.py
+api/services/pista_services.py
+api/services/reserva_service.py
+api/services/usuario_service.py
+api/tests/test_base.py
+api/tests/test_token_utils.py
+api/utils/__init__.py
+api/utils/level_update.py
+api/utils/token_utils.py
+api/websockets/chat_ws.py
+api/websockets/__init__.py
+api/websockets/partido_ws.py
+api/websockets/reservas_ws.py
+
+============================================================
+ 2. MAPA DE RUTAS Y ENDPOINTS (FASTAPI)
+============================================================
+api/routes/partido_router.py:7:@partido_router.get("/{partido_id}")
+api/routes/partido_router.py:12:@partido_router.post("/")
+api/routes/partido_router.py:18:@partido_router.get("/")
+api/routes/partido_router.py:28:@partido_router.post("/{partido_id}/join/{slot_name}")
+api/routes/partido_router.py:33:@partido_router.put("/{partido_id}/resultado")
+api/routes/partido_router.py:38:@partido_router.delete("/{partido_id}")
+api/routes/partido_router.py:43:@partido_router.post("/{partido_id}/leave/{slot_name}")
+api/routes/partido_router.py:51:@partido_router.get("/usuario/{user_id}/mis-partidos")
+api/routes/partido_router.py:58:@partido_router.post("/{partido_id}/proponer-resultado")
+api/routes/partido_router.py:66:@partido_router.post("/{partido_id}/confirmar-resultado")
+api/routes/partido_router.py:74:@partido_router.post("/{partido_id}/rechazar-resultado")
+api/routes/mensaje_router.py:6:@mensaje_router.post("/chat/{chat_id}/mensaje")
+api/routes/mensaje_router.py:10:@mensaje_router.get("/chat/{chat_id}/mensajes")
+api/routes/mensaje_router.py:14:@mensaje_router.delete("/mensaje/{mensaje_id}")
+api/routes/mensaje_router.py:18:@mensaje_router.put("/mensaje/{mensaje_id}")
+api/routes/chat_router.py:7:@chat_router.get("/user/{user_id}")
+api/routes/chat_router.py:12:@chat_router.post("/partido/{partido_id}")
+api/routes/chat_router.py:17:@chat_router.post("/partido/{partido_id}/add_user/{user_id}")
+api/routes/chat_router.py:22:@chat_router.post("/partido/{partido_id}/remove_user/{user_id}")
+api/routes/chat_router.py:27:@chat_router.delete("/partido/{partido_id}")
+api/routes/chat_router.py:32:@chat_router.post("/{chat_id}/last-read")
+api/routes/chat_router.py:37:@chat_router.get("/{chat_id}/unread-count/{user_id}")
+api/routes/history_level_router.py:8:@history_level_router.get("/user/{user_id}", response_model=List[int])
+api/routes/history_level_router.py:16:@history_level_router.get("/user/{user_id}/last", response_model=Optional[int])
+api/routes/usuario_router.py:19:@usu_router.post("/login")
+api/routes/usuario_router.py:23:@usu_router.post('/register')
+api/routes/usuario_router.py:27:@usu_router.get('/recover')
+api/routes/usuario_router.py:32:@usu_router.get('/passcode')
+api/routes/usuario_router.py:41:@usu_router.post('/changePassword')
+api/routes/usuario_router.py:45:@usu_router.get("/verify-jwt")
+api/routes/usuario_router.py:49:@usu_router.get("/user")
+api/routes/usuario_router.py:53:@usu_router.post("/update-desc")
+api/routes/usuario_router.py:57:@usu_router.post("/update-profile-picture")
+api/routes/usuario_router.py:62:@usu_router.post("/update-level")
+api/routes/usuario_router.py:66:@usu_router.put("/{user_id}/reservas/{reserva_id}")
+api/routes/usuario_router.py:70:@usu_router.get("/{user_id}")
+api/routes/usuario_router.py:74:@usu_router.post("/auth/google")
+api/routes/usuario_router.py:78:@usu_router.delete("/{user_id}")
+api/routes/reserva_router.py:6:@reserva_router.get("/{reserva_id}")
+api/routes/reserva_router.py:10:@reserva_router.get("/pendientes/{club_id}")
+api/routes/pista_router.py:6:@pista_router.get("/{pista_id}")
+api/routes/pista_router.py:10:@pista_router.put("/{pista_id}")
+api/routes/pista_router.py:14:@pista_router.delete("/{pista_id}")
+api/routes/pista_router.py:18:@pista_router.get("/{pista_id}/config")
+api/routes/pista_router.py:22:@pista_router.put("/{pista_id}/config")
+api/routes/pista_router.py:26:@pista_router.get("/{pista_id}/reservas")
+api/routes/pista_router.py:37:@pista_router.post("/{pista_id}/reservas")
+api/routes/pista_router.py:41:@pista_router.get("/{pista_id}/reservas/{reserva_id}")
+api/routes/pista_router.py:45:@pista_router.put("/{pista_id}/reservas/{reserva_id}")
+api/routes/pista_router.py:49:@pista_router.delete("/{pista_id}/reservas/{reserva_id}")
+api/routes/pista_router.py:53:@pista_router.get("/{pista_id}/disponibilidad")
+api/routes/club_router.py:18:@club_router.post("/login")
+api/routes/club_router.py:22:@club_router.post('/register')
+api/routes/club_router.py:26:@club_router.get('/recover')
+api/routes/club_router.py:31:@club_router.get('/passcode')
+api/routes/club_router.py:40:@club_router.post('/changePassword')
+api/routes/club_router.py:46:@club_router.get("/club")
+api/routes/club_router.py:50:@club_router.post("/update-desc")
+api/routes/club_router.py:54:@club_router.post("/update-profile-picture")
+api/routes/club_router.py:59:@club_router.get("/{club_id}/config")
+api/routes/club_router.py:63:@club_router.put("/{club_id}/config")
+api/routes/club_router.py:67:@club_router.get("/{club_id}/pistas")
+api/routes/club_router.py:71:@club_router.post("/{club_id}/pistas")
+api/routes/club_router.py:75:@club_router.put("/{club_id}/pistas")
+api/routes/club_router.py:79:@club_router.get("/{club_id}/overrides")
+api/routes/club_router.py:83:@club_router.put("/{club_id}/overrides/{date}")
+api/routes/club_router.py:87:@club_router.delete("/{club_id}/overrides/{date}")
+api/routes/club_router.py:91:@club_router.get("/all-clubs")
+api/routes/club_router.py:95:@club_router.get("/all-clubs/{club_id}")
+api/main.py:31:@app.get("/health", tags=["health"])
+
+============================================================
+ 3. FIRMAS DE FUNCIONES EN CONTROLLERS
+============================================================
+api/controllers/club_controller.py:11:async def create_club_controller(club: Club):
+api/controllers/club_controller.py:31:async def get_one_club_controller(email: EmailStr):
+api/controllers/club_controller.py:38:async def login_controller(login_request):
+api/controllers/club_controller.py:44:async def recover_password_controller(email):
+api/controllers/club_controller.py:51:async def get_passcode_controller(email):
+api/controllers/club_controller.py:58:async def change_password_controller(email: str, passcode: str, new_password: str):
+api/controllers/club_controller.py:64:async def update_desc_controller(email: str, desc: str):
+api/controllers/club_controller.py:70:async def update_profile_picture_controller(email: str, profile_picture_blob: bytes):
+api/controllers/club_controller.py:76:async def get_club_config_controller(club_id):
+api/controllers/club_controller.py:82:async def update_club_config_controller(club_id, config_data: dict):
+api/controllers/club_controller.py:88:async def get_club_courts_controller(club_id):
+api/controllers/club_controller.py:94:async def add_court_to_club_controller(club_id, court_data: dict):
+api/controllers/club_controller.py:97:async def update_club_courts_controller(club_id: str, data: dict):
+api/controllers/club_controller.py:103:async def get_overrides_controller(club_id: str):
+api/controllers/club_controller.py:109:async def set_override_for_date_controller(club_id: str, date: str, override: dict):
+api/controllers/club_controller.py:115:async def delete_override_controller(club_id: str, date: str):
+api/controllers/club_controller.py:121:async def get_all_clubs_controller():
+api/controllers/club_controller.py:127:async def get_one_club_by_id_controller(club_id: str):
+api/controllers/mensaje_controller.py:6:async def enviar_mensaje_controller(chat_id: str, autor_id: str, texto: str):
+api/controllers/mensaje_controller.py:15:async def listar_mensajes_controller(chat_id: str, limit: int = 50, skip: int = 0):
+api/controllers/mensaje_controller.py:22:async def eliminar_mensaje_controller(mensaje_id: str):
+api/controllers/mensaje_controller.py:26:async def editar_mensaje_controller(mensaje_id: str, nuevo_texto: str):
+api/controllers/usuario_controller.py:9:async def create_user_controller(usuario: User):
+api/controllers/usuario_controller.py:31:async def get_one_user_controller(email: EmailStr):
+api/controllers/usuario_controller.py:38:async def login_controller(login_request):
+api/controllers/usuario_controller.py:46:async def recover_password_controller(email):
+api/controllers/usuario_controller.py:54:async def get_passcode_controller(email):
+api/controllers/usuario_controller.py:61:async def change_password_controller(email: str, passcode: str, new_password: str):
+api/controllers/usuario_controller.py:68:async def verify_jwt_controller(token: str):
+api/controllers/usuario_controller.py:71:async def update_desc_controller(email: str, desc: str):
+api/controllers/usuario_controller.py:77:async def update_profile_picture_controller(email: str, profile_picture_blob: bytes):
+api/controllers/usuario_controller.py:83:async def update_level_controller(email: str, level: int):
+api/controllers/usuario_controller.py:89:async def add_reserva_to_user_controller(user_id: str, reserva_id: str):
+api/controllers/usuario_controller.py:95:async def get_user_by_id_controller(user_id: str):
+api/controllers/usuario_controller.py:101:async def google_login_controller(token):
+api/controllers/usuario_controller.py:110:async def delete_user_controller(user_id: str):
+api/controllers/partido_controller.py:5:async def get_partido_controller(partido_id: str):
+api/controllers/partido_controller.py:12:async def create_partido_controller(partido_data: dict, user_id: str):
+api/controllers/partido_controller.py:16:async def list_partidos_controller(filtros: dict = None):
+api/controllers/partido_controller.py:20:async def join_partido_slot_controller(partido_id: str, slot_name: str, user_id: str, user_name: str = None):
+api/controllers/partido_controller.py:24:async def update_partido_resultado_controller(partido_id: str, resultado: dict):
+api/controllers/partido_controller.py:28:async def proponer_resultado_controller(partido_id: str, resultado: str, propuesto_por: str):
+api/controllers/partido_controller.py:32:async def confirmar_resultado_controller(partido_id: str, user_id: str):
+api/controllers/partido_controller.py:36:async def rechazar_resultado_controller(partido_id: str, user_id: str):
+api/controllers/partido_controller.py:40:async def delete_partido_controller(partido_id: str):
+api/controllers/partido_controller.py:44:async def leave_partido_controller(partido_id: str, slot_name: str, user_id: str):
+api/controllers/partido_controller.py:48:async def list_partidos_usuario_controller(user_id: str):
+api/controllers/chat_controller.py:5:async def list_chats_for_user_controller(user_id: str):
+api/controllers/chat_controller.py:12:async def create_chat_for_partido_controller(partido_id: str, user_ids: list):
+api/controllers/chat_controller.py:19:async def add_user_to_chat_controller(partido_id: str, user_id: str):
+api/controllers/chat_controller.py:24:async def remove_user_from_chat_controller(partido_id: str, user_id: str):
+api/controllers/chat_controller.py:29:async def delete_chat_for_partido_controller(partido_id: str):
+api/controllers/chat_controller.py:34:async def set_last_read_message_controller(chat_id: str, user_id: str, last_message_id: str):
+api/controllers/chat_controller.py:39:async def get_unread_count_if_partido_not_past_controller(chat_id: str, user_id: str):
+api/controllers/reserva_controller.py:4:async def get_one_reserva_controller(reserva_id: str):
+api/controllers/reserva_controller.py:10:async def get_reservas_pendientes_by_club_controller(club_id: str):
+api/controllers/history_level_controller.py:6:async def get_level_history_controller(user_id: str):
+api/controllers/history_level_controller.py:12:async def get_last_level_controller(user_id: str):
+api/controllers/pista_controller.py:5:async def get_pista_controller(pista_id: str):
+api/controllers/pista_controller.py:11:async def update_pista_controller(pista_id: str, pista_data: dict):
+api/controllers/pista_controller.py:17:async def delete_pista_controller(pista_id: str):
+api/controllers/pista_controller.py:23:async def get_pista_config_controller(pista_id: str):
+api/controllers/pista_controller.py:29:async def update_pista_config_controller(pista_id: str, config_data: dict):
+api/controllers/pista_controller.py:35:async def get_reservas_by_pista_controller(pista_id: str, filtro: dict = None):
+api/controllers/pista_controller.py:39:async def create_reserva_for_pista_controller(pista_id: str, reserva_data: dict):
+api/controllers/pista_controller.py:42:async def get_reserva_detail_controller(pista_id: str, reserva_id: str):
+api/controllers/pista_controller.py:48:async def update_reserva_by_id_controller(pista_id: str, reserva_id: str, reserva_data: dict):
+api/controllers/pista_controller.py:54:async def delete_reserva_by_id_controller(pista_id: str, reserva_id: str):
+api/controllers/pista_controller.py:60:async def get_pista_disponibilidad_controller(pista_id: str, fecha: str = None):
+
+============================================================
+ 4. FIRMAS DE FUNCIONES Y OPERACIONES EN SERVICES
+============================================================
+api/services/mensaje_service.py:8:async def enviar_mensaje(chat_id: str, autor_id: str, texto: str):
+api/services/mensaje_service.py:40:async def listar_mensajes(chat_id: str, limit: int = 50, skip: int = 0):
+api/services/mensaje_service.py:57:async def eliminar_mensaje(mensaje_id: str):
+api/services/mensaje_service.py:64:async def editar_mensaje(mensaje_id: str, nuevo_texto: str):
+api/services/usuario_service.py:25:def clean_user_reservas(user):
+api/services/usuario_service.py:51:async def create_user(data):
+api/services/usuario_service.py:67:async def get_one_user(email):
+api/services/usuario_service.py:84:async def get_one_user_by_tel(tel):
+api/services/usuario_service.py:90:async def login_user_service(email: str, password: str):
+api/services/usuario_service.py:123:async def recover_pass_service(email: str):
+api/services/usuario_service.py:171:async def get_passcode_recover(email: str):
+api/services/usuario_service.py:198:async def change_password_service(email: str, passcode: str, new_password: str):
+api/services/usuario_service.py:249:async def verify_jwt_service(token: str):
+api/services/usuario_service.py:290:async def update_desc_service(email: str, desc: str):
+api/services/usuario_service.py:305:async def update_profile_picture_service(email: str, profile_picture_blob: bytes):
+api/services/usuario_service.py:323:async def update_level_service(email: str, level: int):
+api/services/usuario_service.py:338:async def add_reserva_id_to_user(user_id: str, reserva_id: str):
+api/services/usuario_service.py:346:async def get_user_by_id(user_id: str):
+api/services/usuario_service.py:363:async def get_google_user(token: str):
+api/services/usuario_service.py:403:async def delete_user_service(user_id: str):
+api/services/usuario_service.py:412:def check_not_deleted(user_id: str):
+api/services/club_service.py:13:async def create_club(data):
+api/services/club_service.py:26:async def get_one_club(email):
+api/services/club_service.py:34:async def get_one_club_by_tel(tel):
+api/services/club_service.py:39:async def login_club_service(email: str, password: str):
+api/services/club_service.py:60:async def recover_pass_service(email: str):
+api/services/club_service.py:105:async def get_passcode_recover(email: str):
+api/services/club_service.py:131:async def change_password_service(email: str, passcode: str, new_password: str):
+api/services/club_service.py:176:async def update_desc_service(email: str, desc: str):
+api/services/club_service.py:191:async def update_profile_picture_service(email: str, profile_picture_blob: bytes):
+api/services/club_service.py:208:async def get_club_config_by_id(club_id):
+api/services/club_service.py:220:async def update_club_config_by_id(club_id, config_data: dict):
+api/services/club_service.py:236:async def get_club_courts(club_id):
+api/services/club_service.py:268:async def add_court_to_club(club_id, court_data: dict):
+api/services/club_service.py:282:async def update_club_courts(club_id: str, data: dict):
+api/services/club_service.py:298:async def get_overrides(club_id: str):
+api/services/club_service.py:302:async def set_override_for_date(club_id: str, date: str, override: dict):
+api/services/club_service.py:311:async def delete_override(club_id: str, date: str):
+api/services/club_service.py:320:async def get_all_clubs():
+api/services/club_service.py:327:async def get_one_club_by_id(club_id: str):
+api/services/history_level_service.py:6:def add_level_to_history(user_id: str, nuevo_nivel: int):
+api/services/history_level_service.py:14:def get_level_history(user_id: str) -> List[int]:
+api/services/history_level_service.py:21:def get_last_level(user_id: str) -> int:
+api/services/history_level_service.py:28:def init_level_history(user_id: str, nivel_inicial: int):
+api/services/history_level_service.py:36:def clear_level_history(user_id: str):
+api/services/reserva_service.py:6:async def get_one_reserva(reserva_id: str):
+api/services/reserva_service.py:58:def get_reservas_pendientes_by_club_id(club_id: str):
+api/services/partido_service.py:10:async def get_partido_by_id(partido_id):
+api/services/partido_service.py:32:async def create_partido(partido_data: dict, user_id: str):
+api/services/partido_service.py:68:async def list_partidos(filtros: dict = None):
+api/services/partido_service.py:89:async def join_partido_slot(partido_id: str, slot_name: str, user_id: str, user_name: str = None):
+api/services/partido_service.py:136:async def update_partido_resultado(partido_id: str, resultado: dict):
+api/services/partido_service.py:147:async def proponer_resultado(partido_id: str, resultado: str, propuesto_por: str):
+api/services/partido_service.py:172:async def confirmar_resultado(partido_id: str, user_id: str):
+api/services/partido_service.py:219:async def rechazar_resultado(partido_id: str, user_id: str):
+api/services/partido_service.py:248:async def delete_partido_by_id(partido_id: str):
+api/services/partido_service.py:255:async def leave_partido_slot(partido_id: str, slot_name: str, user_id: str):
+api/services/partido_service.py:286:async def list_partidos_usuario(user_id: str):
+api/services/pista_services.py:8:async def get_pista_by_id(pista_id):
+api/services/pista_services.py:18:async def update_pista_by_id(pista_id, pista_data: dict):
+api/services/pista_services.py:28:async def delete_pista_by_id(pista_id):
+api/services/pista_services.py:37:async def get_pista_config_by_id(pista_id):
+api/services/pista_services.py:45:async def update_pista_config_by_id(pista_id, config_data: dict):
+api/services/pista_services.py:57:async def get_reservas_by_pista(pista_id, filtro: dict = None):
+api/services/pista_services.py:71:async def create_reserva_for_pista(pista_id, reserva_data: dict):
+api/services/pista_services.py:115:async def get_reserva_detail(pista_id, reserva_id):
+api/services/pista_services.py:127:async def update_reserva_by_id(pista_id, reserva_id, reserva_data: dict):
+api/services/pista_services.py:137:async def delete_reserva_by_id(pista_id, reserva_id):
+api/services/pista_services.py:148:async def get_pista_disponibilidad(pista_id, fecha: str = None):
+api/services/chat_service.py:7:def is_dst_europe_madrid(dt: datetime) -> bool:
+api/services/chat_service.py:16:def parse_fecha_hora_es_to_utc(fecha_str: str, hora_str: str) -> datetime:
+api/services/chat_service.py:24:def es_partido_antiguo(fecha_str: str, hora_str: str) -> bool:
+api/services/chat_service.py:30:async def create_chat_for_partido(partido_id: str, user_ids: list):
+api/services/chat_service.py:40:async def add_user_to_chat(partido_id: str, user_id: str):
+api/services/chat_service.py:50:async def remove_user_from_chat(partido_id: str, user_id: str):
+api/services/chat_service.py:60:async def delete_chat_for_partido(partido_id: str):
+api/services/chat_service.py:64:def fix_objectids(doc):
+api/services/chat_service.py:76:async def list_chats_for_user(user_id: str):
+api/services/chat_service.py:81:async def set_last_read_message(chat_id: str, user_id: str, last_message_id: str):
+api/services/chat_service.py:113:async def get_unread_count_if_partido_not_past(chat_id: str, user_id: str):
+
+============================================================
+ 5. WEBSOCKETS Y EVENTOS EN TIEMPO REAL ACTUALES
+============================================================
+==> api/websockets/partido_ws.py <==
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+router = APIRouter()
+
+active_connections = []
+
+@router.websocket("/ws/partidos")
+async def partidos_websocket(websocket: WebSocket):
+    await websocket.accept()
+    active_connections.append(websocket)
+    try:
+        while True:
+            await websocket.receive_text()  # Mantén la conexión abierta
+    except WebSocketDisconnect:
+        active_connections.remove(websocket)
+
+# Puedes añadir una función para enviar mensajes a todos:
+async def notify_new_participant(partido_id):
+    for ws in active_connections:
+        await ws.send_json({"event": "new_player", "club_id": partido_id})
+==> api/websockets/chat_ws.py <==
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+router = APIRouter()
+
+active_connections = []
+
+@router.websocket("/ws/chat")
+async def chat_websocket(websocket: WebSocket):
+    await websocket.accept()
+    active_connections.append(websocket)
+    try:
+        while True:
+            await websocket.receive_text()  # Mantén la conexión abierta
+    except WebSocketDisconnect:
+        active_connections.remove(websocket)
+
+
+active_connections: list[WebSocket] = []
+
+# Recibe el mensaje ya preparado (con _id, texto, fecha, autor, nombre, img_perfil)
+async def notify_new_msg(mensaje):
+    for ws in active_connections:
+        await ws.send_json(mensaje)
+==> api/websockets/reservas_ws.py <==
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+router = APIRouter()
+
+active_connections = []
+
+@router.websocket("/ws/reservas")
+async def reservas_websocket(websocket: WebSocket):
+    await websocket.accept()
+    active_connections.append(websocket)
+    try:
+        while True:
+            await websocket.receive_text()  # Mantén la conexión abierta
+    except WebSocketDisconnect:
+        active_connections.remove(websocket)
+
+# Puedes añadir una función para enviar mensajes a todos:
+async def notify_new_reserva(club_id):
+    for ws in active_connections:
+        await ws.send_json({"event": "new_reserva", "club_id": club_id})
+==> api/websockets/__init__.py <==
+
+============================================================
+ 6. DEPENDENCIAS Y LIBRERÍAS EXTERNAS (requirements.txt)
+============================================================
+sentry-sdk==2.22.0
+pytest==8.3.4
+annotated-types==0.7.0
+anyio==4.9.0
+bcrypt==4.3.0
+cachetools==5.5.2
+certifi==2025.1.31
+cffi==1.17.1
+charset-normalizer==3.4.1
+click==8.1.8
+colorama==0.4.6
+cryptography==44.0.2
+dnspython==2.7.0
+email_validator==2.2.0
+fastapi==0.115.12
+fastapi-cli==0.0.7
+google-auth==2.39.0
+google-auth-oauthlib==1.2.1
+h11==0.14.0
+h2==4.2.0
+hpack==4.1.0
+httpcore==1.0.7
+httptools==0.6.4
+httpx==0.28.1
+Hypercorn==0.16.0
+hyperframe==6.1.0
+idna==3.10
+Jinja2==3.1.6
+markdown-it-py==3.0.0
+MarkupSafe==3.0.2
+mdurl==0.1.2
+oauthlib==3.2.2
+priority==2.0.0
+pyasn1==0.6.1
+pyasn1_modules==0.4.2
+pycparser==2.22
+pydantic==2.11.1
+pydantic_core==2.33.0
+Pygments==2.19.1
+PyJWT==2.10.1
+pymongo==4.11.3
+python-dotenv==1.1.0
+python-multipart==0.0.20
+PyYAML==6.0.2
+requests==2.32.3
+requests-oauthlib==2.0.0
+rich==13.9.4
+rich-toolkit==0.14.0
+rsa==4.9.1
+shellingham==1.5.4
+sniffio==1.3.1
+starlette==0.46.1
+typer==0.15.2
+typing-inspection==0.4.0
+typing_extensions==4.13.0
+urllib3==2.4.0
+watchfiles==1.0.4
+websockets==10.4
+wsproto==1.2.0
+pytest-cov>=5.0.0

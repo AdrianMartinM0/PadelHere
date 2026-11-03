@@ -1,40 +1,30 @@
-import { useContext } from "react"
-import HeaderConLog from "./HeaderConLog"
-import HeaderSinLog from "./HeaderSinLog"
-import { AuthContext } from "../../context/AuthContext";
+import { useContext } from "react";
 import { Link } from "react-router-dom";
+import { AuthContext } from "../../context/AuthContext";
+import HeaderConLog from "./HeaderConLog";
+import HeaderSinLog from "./HeaderSinLog";
 
-const Header = () => {
+export default function Header() {
   const { isLoggedIn } = useContext(AuthContext)!;
 
   return (
-    <header
-      className="
-        w-full
-        flex items-center justify-between
-        px-4 sm:px-8 md:px-12 lg:px-24
-        py-2 md:py-3
-        bg-white dark:bg-gray-900
-        shadow-xl
-        transition-colors duration-300
-        sticky top-0 z-30
-      "
-    >
-      <Link to={"/"} className="flex items-center gap-2">
-        <img
-          className="h-12 sm:h-16 md:h-20 transition-all duration-200"
-          src="/images/PadelHere_logo.png"
-          alt="Logo de PadelHere"
-        />
-        <span className="hidden lg:block text-blue-700 dark:text-blue-300 text-2xl font-extrabold tracking-tight">
-          PadelHere
-        </span>
-      </Link>
-      <nav>
-        {isLoggedIn ? <HeaderConLog /> : <HeaderSinLog />}
-      </nav>
-    </header>
-  )
-}
+    <header className="sticky top-0 z-50 w-full border-b border-slate-200 dark:border-white/10 bg-white/80 dark:bg-[#090A0F]/80 backdrop-blur-md transition-colors">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 sm:h-20 flex items-center justify-between">
+        {/* LOGO ORIGINAL + TEXTO DE MARCA */}
+        <Link to="/" className="flex items-center gap-3 group">
+          <img
+            src="/images/PadelHere_logo.png"
+            alt="PadelHere Logo"
+            className="h-10 sm:h-12 md:h-14 w-auto object-contain transition-transform group-hover:scale-102"
+          />
+          <span className="font-extrabold text-xl sm:text-2xl tracking-tight text-slate-900 dark:text-white">
+            Padel<span className="text-blue-600">Here</span>
+          </span>
+        </Link>
 
-export default Header
+        {/* ACCIONES */}
+        {isLoggedIn ? <HeaderConLog /> : <HeaderSinLog />}
+      </div>
+    </header>
+  );
+}

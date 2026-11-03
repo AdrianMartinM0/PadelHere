@@ -1,34 +1,35 @@
-import { useContext, useRef, useState } from "react";
+import React, { useContext, useRef, useState } from "react";
 import { AuthContext } from "../../context/AuthContext";
-import { apiClient } from "../../api/apiClient";
+import { supabase } from "../../supabase/client";
 import DefaultAvatar from "./DefaultAvatar";
 import GraficaHistoryLevel from "./GraficaHistoryLevel";
-import { Settings } from "lucide-react"; // O tu icono preferido
+import { Settings, Pencil, Check, Camera, Mail, ShieldAlert } from "lucide-react";
 
-const Porfile = () => {
+export default function Porfile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { userData, setUserData, refreshUserData } = useContext(AuthContext)!;
 
-  // Usar el contexto para obtener los datos
-  const { email, userData, refreshUserData } = useContext(AuthContext)!;
-
+  const [isEditing, setIsEditing] = useState(false);
+  const [nameValue, setNameValue] = useState(userData?.name || "");
+  const [descValue, setDescValue] = useState(userData?.desc || userData?.description || "");
   const [imgPreview, setImgPreview] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [userFeedbackError, setUserFeedbackError] = useState<string | null>(null);
 
-  // Botón de ajustes para mostrar/ocultar el bloque de eliminar cuenta
-  const [showDelete, setShowDelete] = useState(false);
-  // Estado para modal de confirmación
-  const [showModal, setShowModal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
 
-  // Convierte el string base64 a un objeto URL para mostrar la imagen
   const getProfilePictureSrc = () => {
     if (imgPreview) return imgPreview;
+    if (userData?.avatar_url) return userData.avatar_url;
     if (userData?.img_perfil) {
+      if (typeof userData.img_perfil === "string" && userData.img_perfil.startsWith("data:")) {
+        return userData.img_perfil;
+      }
       try {
         return URL.createObjectURL(
           typeof userData.img_perfil === "string"
-            ? new Blob([
-              Uint8Array.from(atob(userData.img_perfil), c => c.charCodeAt(0))
-            ])
+            ? new Blob([Uint8Array.from(atob(userData.img_perfil), c => c.charCodeAt(0))])
             : userData.img_perfil
         );
       } catch {
@@ -37,294 +38,349 @@ const Porfile = () => {
     }
     return "";
   };
-  const [isEditingDesc, setIsEditingDesc] = useState(false);
-  const [descValue, setDescValue] = useState(userData?.desc || "");
 
-  const handleEditDesc = () => {
-    setIsEditingDesc(true);
-    setDescValue(userData?.desc || "");
+  const handleStartEdit = () => {
+    setNameValue(userData?.name || "");
+    setDescValue(userData?.desc || userData?.description || "");
+    setUserFeedbackError(null);
+    setIsEditing(true);
   };
 
-  const handleDescChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setDescValue(e.target.value);
+  const handleCancelEdit = () => {
+    setNameValue(userData?.name || "");
+    setDescValue(userData?.desc || userData?.description || "");
+    setImgPreview(null);
+    setUserFeedbackError(null);
+    setIsEditing(false);
   };
 
-  const handleDescSave = async () => {
-    if (descValue === userData?.desc) {
-      setIsEditingDesc(false);
-      return;
-    }
+  const handleSaveAll = async () => {
+    if (!userData?.id) return;
+    setIsSaving(true);
+    setUserFeedbackError(null);
+
     try {
-      const formData = new FormData();
-      formData.append("email", email!);
-      formData.append("desc", descValue);
+      const cleanName = nameValue.trim() || userData.name;
+      const cleanDesc = descValue.trim();
 
-      await apiClient.request("/usuario/update-desc", {
-        method: "POST",
-        body: formData,
+      const candidatePayloads = [
+        { name: cleanName, description: cleanDesc, desc: cleanDesc },
+        { name: cleanName, desc: cleanDesc },
+        { name: cleanName, description: cleanDesc },
+        { name: cleanName }
+      ];
+
+      let saved = false;
+      let lastErr = null;
+
+      for (const payload of candidatePayloads) {
+        const fullPayload: Record<string, any> = { ...payload };
+        if (imgPreview) {
+          fullPayload.avatar_url = imgPreview;
+        }
+
+        const { error } = await supabase
+          .from("profiles")
+          .update(fullPayload)
+          .eq("id", userData.id);
+
+        if (!error) {
+          saved = true;
+          break;
+        }
+
+        if (imgPreview && error.message?.includes("avatar_url")) {
+          delete fullPayload.avatar_url;
+          fullPayload.img_perfil = imgPreview;
+          const retry = await supabase
+            .from("profiles")
+            .update(fullPayload)
+            .eq("id", userData.id);
+
+          if (!retry.error) {
+            saved = true;
+            break;
+          }
+          lastErr = retry.error;
+        } else {
+          lastErr = error;
+        }
+      }
+
+      if (!saved) {
+        console.error("[Profiles DB Error]", lastErr);
+        setUserFeedbackError("No se pudieron guardar los cambios. Inténtalo de nuevo.");
+        return;
+      }
+
+      setUserData({
+        ...userData,
+        name: cleanName,
+        desc: cleanDesc,
+        description: cleanDesc,
+        avatar_url: imgPreview || userData.avatar_url
       });
-      await refreshUserData();
-      setIsEditingDesc(false);
-    } catch {
-      console.error("Error al actualizar la descripción");
+
+      if (refreshUserData) await refreshUserData();
+      setIsEditing(false);
+    } catch (err) {
+      console.error("[Profile Update Unhandled]", err);
+      setUserFeedbackError("Ha ocurrido un error inesperado al actualizar el perfil.");
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleDescCancel = () => {
-    setIsEditingDesc(false);
-    setDescValue(userData?.desc || "");
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setImgPreview(URL.createObjectURL(file));
-    const formData = new FormData();
-    formData.append("email", email!);
-    formData.append("picture", file);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const MAX = 400;
+        let w = img.width;
+        let h = img.height;
 
-    setIsUploading(true);
-
-    try {
-      await apiClient.request("/usuario/update-profile-picture", { method: "POST", body: formData });
-      await refreshUserData();
-      setImgPreview(null);
-    } catch (err) {
-      console.error(err);
-      console.error("Error al actualizar la foto de perfil");
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const triggerFileInput = () => fileInputRef.current?.click();
-
-  // Loader si los datos no están aún cargados
-  if (!userData) {
-    return (
-      <main className="w-full">
-        <section className="p-6 pb-0 mb-8 flex flex-col animate-pulse">
-          {/* Avatar y datos del club */}
-          <div className="flex gap-12 items-center mb-4 w-1/2 mx-auto">
-            <div className="relative">
-              <div className="w-28 h-28 rounded-full bg-gray-200 dark:bg-gray-700" />
-            </div>
-            <div className="flex flex-col gap-2">
-              <div className="h-8 w-40 bg-gray-200 dark:bg-gray-700 rounded mb-2" />
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 bg-gray-200 dark:bg-gray-700 rounded-full" />
-                <div className="h-4 w-32 bg-gray-200 dark:bg-gray-700 rounded" />
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="w-4 h-4 bg-gray-200 dark:bg-gray-700 rounded-full" />
-                <div className="h-4 w-24 bg-gray-200 dark:bg-gray-700 rounded" />
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-    )
-  }
-
-  return (
-    <main className="min-h-[calc(100vh-4rem)] pb-12 w-full">
-      <section className="p-6 pb-0 mb-8 flex flex-col relative">
-        {/* ----- PERFIL: info usuario + botón settings a la derecha ----- */}
-        <div className="flex flex-col lg:flex-row items-center mb-4 w-full lg:w-1/2 mx-auto justify-between gap-4">
-          <div className="flex flex-col lg:flex-row items-center gap-4 lg:gap-12 w-full lg:w-auto">
-            <div className="relative">
-              {getProfilePictureSrc() === "" ? (
-                <DefaultAvatar className="w-28 p-0 h-28 rounded-full" />
-              ) : (
-                <img
-                  className="w-28 p-0 h-28 rounded-full object-cover"
-                  src={getProfilePictureSrc()}
-                  alt="Logo del club"
-                />
-              )}
-              {!isUploading && (
-                <div
-                  className="absolute top-0 h-28 w-28 m-0 p-0 group hover:bg-black/50 dark:hover:bg-white/20 rounded-full flex items-center justify-center transition-colors"
-                  onClick={triggerFileInput}
-                >
-                  <svg className="w-6 opacity-0 group-hover:opacity-100 text-gray-200 dark:text-gray-100" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-                    <path fill="currentColor" d="M471.6 21.7c-21.9-21.9-57.3-21.9-79.2 0L362.3 51.7l97.9 97.9 30.1-30.1c21.9-21.9 21.9-57.3 0-79.2L471.6 21.7zm-299.2 220c-6.1 6.1-10.8 13.6-13.5 21.9l-29.6 88.8c-2.9 8.6-.6 18.1 5.8 24.6s15.9 8.7 24.6 5.8l88.8-29.6c8.2-2.7 15.7-7.4 21.9-13.5L437.7 172.3 339.7 74.3 172.4 241.7zM96 64C43 64 0 107 0 160L0 416c0 53 43 96 96 96l256 0c53 0 96-43 96-96l0-96c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7-14.3 32-32 32L96 448c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 64z" />
-                  </svg>
-                </div>
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                ref={fileInputRef}
-                className="hidden"
-                onChange={handleFileChange}
-                disabled={isUploading}
-              />
-              {isUploading && (
-                <div className="absolute top-0 bg-white/60 dark:bg-black/60 w-28 h-28 flex items-center justify-center rounded-full">
-                  <span className="text-lg font-bold text-blue-900 dark:text-blue-200 animate-pulse">Subiendo...</span>
-                </div>
-              )}
-            </div>
-            <div className="text-center lg:text-left">
-              <h2 className="text-3xl font-bold text-gray-800 dark:text-gray-100">{userData.name}</h2>
-              <p className="text-gray-500 dark:text-gray-300 text-sm mb-2">
-                Nivel Actual:{" "}
-                <span className="font-semibold text-green-600 dark:text-green-400">{userData.level}</span>
-              </p>
-            </div>
-          </div>
-          {/* Botón ajustes */}
-          <button
-            className="rounded-full px-2 py-2 bg-gray-600 dark:bg-gray-700 text-white flex items-center mt-3 lg:mt-0"
-            onClick={() => setShowDelete(v => !v)}
-            title="Ajustes"
-          >
-            <Settings className="w-6" />
-          </button>
-        </div>
-        {/* Bloque de eliminar cuenta, alineado completamente a la derecha fuera del w-1/2 */}
-        {showDelete &&
-          <div
-            className="fixed z-[9999] inset-0 flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-sm"
-            onClick={() => setShowDelete(false)}
-          >
-            <div
-              className="relative bg-white dark:bg-gray-900 rounded-lg shadow-lg p-8 max-w-xs flex flex-col items-center"
-              onClick={e => e.stopPropagation()}
-            >
-              <button
-                className="absolute top-2 right-2 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 text-2xl"
-                onClick={() => setShowDelete(false)}
-                aria-label="Cerrar"
-              >
-                &times;
-              </button>
-              <h2 className="text-lg font-bold mb-4 text-gray-800 dark:text-gray-100">Ajustes de cuenta</h2>
-              <button
-                className="bg-red-600 text-white px-6 py-2 rounded-lg shadow hover:bg-red-700 transition"
-                onClick={() => {
-                  setShowDelete(false);
-                  setShowModal(true);
-                }}
-              >
-                Eliminar perfil
-              </button>
-              <span className="mt-2 text-gray-500 dark:text-gray-300 self-center text-sm">Esta acción es irreversible.</span>
-            </div>
-          </div>
+        if (w > h) {
+          if (w > MAX) {
+            h *= MAX / w;
+            w = MAX;
+          }
+        } else {
+          if (h > MAX) {
+            w *= MAX / h;
+            h = MAX;
+          }
         }
 
-        {showModal &&
-          <div
-            className="fixed z-[9999] inset-0 flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-sm"
-            onClick={() => setShowModal(false)}
-          >
-            <div
-              className="relative bg-white dark:bg-gray-900 rounded-lg shadow-lg p-8 max-w-xs flex flex-col items-center"
-              onClick={e => e.stopPropagation()}
-            >
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(img, 0, 0, w, h);
+        setImgPreview(canvas.toDataURL("image/jpeg", 0.8));
+      };
+      img.src = event.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  if (!userData) {
+    return (
+      <main className="w-full max-w-4xl mx-auto p-6 animate-pulse">
+        <div className="h-44 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+      </main>
+    );
+  }
+
+  const profileImg = getProfilePictureSrc();
+
+  return (
+    <main className="min-h-[calc(100vh-4rem)] pb-12 w-full max-w-4xl mx-auto px-4 py-8 space-y-6">
+      <section className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-6 sm:p-8 shadow-sm relative">
+        <div className="flex items-center justify-between pb-6 mb-6 border-b border-slate-100 dark:border-white/5">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-3 py-1 rounded-full uppercase tracking-wider">
+              Mi Perfil Privado
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!isEditing ? (
               <button
-                className="absolute top-2 right-2 text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 text-2xl"
-                onClick={() => setShowModal(false)}
-                aria-label="Cerrar"
+                type="button"
+                onClick={handleStartEdit}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
               >
+                <Pencil className="w-3.5 h-3.5" />
+                Editar Perfil
               </button>
-              <h2 className="text-lg font-bold text-red-700 dark:text-red-400 mb-4">¿Eliminar perfil?</h2>
-              <p className="mb-6 text-gray-700 dark:text-gray-200 text-center">
-                Esta acción no se puede deshacer. ¿Seguro que quieres eliminar tu perfil?
-              </p>
-              <div className="flex gap-4">
+            ) : (
+              <div className="flex items-center gap-2">
                 <button
-                  className="px-4 py-2 rounded bg-gray-300 dark:bg-gray-700 hover:bg-gray-400 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100"
-                  onClick={() => setShowModal(false)}
+                  type="button"
+                  onClick={handleCancelEdit}
+                  disabled={isSaving}
+                  className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-white/5"
                 >
                   Cancelar
                 </button>
                 <button
-                  className="px-4 py-2 rounded bg-red-600 hover:bg-red-700 text-white font-bold"
-                  onClick={async () => {
-                    try {
-                      await apiClient.request(`/usuario/${userData.id}`, {
-                        method: "DELETE",
-                        headers: { "Content-Type": "application/json" },
-                      });
-                    } catch {
-                      console.error("Error al eliminar el perfil");
-                    }
-                  }}
+                  type="button"
+                  onClick={handleSaveAll}
+                  disabled={isSaving}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
                 >
-                  Eliminar definitivamente
+                  <Check className="w-3.5 h-3.5" />
+                  {isSaving ? "Guardando..." : "Guardar Cambios"}
                 </button>
               </div>
+            )}
+
+            <button
+              onClick={() => setShowSettings(!showSettings)}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5"
+              title="Ajustes"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {userFeedbackError && (
+          <div className="mb-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-semibold">
+            {userFeedbackError}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row items-center gap-6">
+          <div className="relative shrink-0">
+            {profileImg ? (
+              <img
+                src={profileImg}
+                alt={userData.name}
+                className="w-28 h-28 rounded-full object-cover border-2 border-blue-500/20 shadow-sm"
+              />
+            ) : (
+              <div className="w-28 h-28 rounded-full overflow-hidden">
+                <DefaultAvatar name={userData.name || "Jugador"} className="w-28 h-28 text-3xl" />
+              </div>
+            )}
+
+            {isEditing && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="absolute inset-0 rounded-full bg-black/60 text-white flex flex-col items-center justify-center cursor-pointer transition-opacity"
+              >
+                <Camera className="w-6 h-6 mb-1" />
+                <span className="text-[10px] font-bold">Cambiar Foto</span>
+              </button>
+            )}
+
+            <input
+              type="file"
+              ref={fileInputRef}
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+          </div>
+
+          <div className="flex-1 text-center sm:text-left space-y-3 w-full">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                Nombre de Jugador
+              </label>
+              {isEditing ? (
+                <input
+                  type="text"
+                  value={nameValue}
+                  onChange={(e) => setNameValue(e.target.value)}
+                  className="w-full sm:max-w-md px-3.5 py-2 text-sm font-bold rounded-xl border border-blue-500 bg-slate-50 dark:bg-[#161A26] text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Tu nombre completo"
+                />
+              ) : (
+                <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  {userData.name || "Sin nombre"}
+                </h2>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center sm:justify-start gap-1.5 text-xs text-slate-500">
+              <Mail className="w-3.5 h-3.5 text-slate-400" />
+              <span>{userData.email}</span>
+              <span className="text-[10px] bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded text-slate-400 ml-1">
+                Verificado
+              </span>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 text-xs font-bold font-mono">
+              Nivel Oficial: {Number(userData.level ?? 1.0).toFixed(1)}
             </div>
           </div>
-        }
+        </div>
 
-        {/* Descripción editable */}
-        <div className="flex justify-center items-center gap-4 mb-8">
-          {isEditingDesc ? (
-            <div className=" flex items-center gap-2">
-              <textarea
-                className="border rounded px-2 py-1 w-92 max-h-36 text-gray-700 dark:text-gray-100 dark:bg-gray-800 border-gray-300 dark:border-gray-600 resize-none"
-                value={descValue}
-                onChange={handleDescChange}
-                maxLength={240}
-                autoFocus
-                style={{
-                  height: "auto",
-                  overflow: "hidden"
-                }}
-                ref={el => {
-                  if (el) {
-                    el.style.height = "auto";
-                    el.style.height = el.scrollHeight + "px";
-                  }
-                }}
-                onInput={e => {
-                  const target = e.target as HTMLTextAreaElement;
-                  target.style.height = "auto";
-                  target.style.height = target.scrollHeight + "px";
-                }}
-              />
-              <button
-                className="ml-2 px-2 py-1 bg-blue-500 text-white rounded hover:bg-blue-600"
-                onClick={handleDescSave}
-                disabled={descValue.trim() === ""}
-                title="Guardar"
-              >
-                Guardar
-              </button>
-              <button
-                className="ml-1 px-2 py-1 bg-gray-300 dark:bg-gray-700 text-gray-700 dark:text-gray-100 rounded hover:bg-gray-400 dark:hover:bg-gray-600"
-                onClick={handleDescCancel}
-                title="Cancelar"
-              >
-                Cancelar
-              </button>
-            </div>
+        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-white/5">
+          <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+            Biografía / Estilo de Juego
+          </label>
+          {isEditing ? (
+            <textarea
+              value={descValue}
+              onChange={(e) => setDescValue(e.target.value)}
+              rows={3}
+              maxLength={240}
+              placeholder="Escribe tu posición favorita (revés, drive), pala o disponibilidad..."
+              className="w-full p-3.5 rounded-xl text-xs border border-blue-500 bg-slate-50 dark:bg-[#161A26] text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+            />
           ) : (
-            <>
-              <p className="text-gray-600 dark:text-gray-200 max-w-130">{userData.desc ? userData.desc : "Agrega una descripción a tu perfil para que te conozcan mejor.👌"}</p>
-              <button
-                className="group bg-blue-500 rounded-lg border-2 border-blue-500 hover:bg-transparent hover:rounded-full transition-all duration-500"
-                onClick={handleEditDesc}
-                title="Editar descripción"
-              >
-                <svg className="w-3 m-1 text-white group-hover:text-blue-500" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-                  <path fill="currentColor" d="M471.6 21.7c-21.9-21.9-57.3-21.9-79.2 0L362.3 51.7l97.9 97.9 30.1-30.1c21.9-21.9 21.9-57.3 0-79.2L471.6 21.7zm-299.2 220c-6.1 6.1-10.8 13.6-13.5 21.9l-29.6 88.8c-2.9 8.6-.6 18.1 5.8 24.6s15.9 8.7 24.6 5.8l88.8-29.6c8.2-2.7 15.7-7.4 21.9-13.5L437.7 172.3 339.7 74.3 172.4 241.7zM96 64C43 64 0 107 0 160L0 416c0 53 43 96 96 96l256 0c53 0 96-43 96-96l0-96c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7-14.3 32-32 32L96 448c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 64z" />
-                </svg>
-              </button>
-            </>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {userData.desc || userData.description || "No has añadido una descripción. Pulsa en 'Editar Perfil' para añadir una."}
+            </p>
           )}
         </div>
       </section>
-      <article>
-        <GraficaHistoryLevel level={userData?.level || 0} id={userData?.id || ""} />
-      </article>
+
+      {showSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-6 max-w-sm w-full space-y-4 shadow-xl">
+            <h3 className="font-bold text-sm text-slate-900 dark:text-white">Ajustes de Cuenta</h3>
+            <p className="text-xs text-slate-500">Opciones sobre tu cuenta en PadelHere.</p>
+            <button
+              onClick={() => {
+                setShowSettings(false);
+                setShowDeleteModal(true);
+              }}
+              className="w-full py-2.5 text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl hover:bg-red-100 transition-colors"
+            >
+              Eliminar Cuenta
+            </button>
+            <button
+              onClick={() => setShowSettings(false)}
+              className="w-full py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-white/10"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-6 max-w-sm w-full space-y-4 shadow-xl">
+            <div className="flex items-center gap-2 text-red-600">
+              <ShieldAlert className="w-5 h-5" />
+              <h3 className="font-bold text-sm">¿Eliminar definitivamente?</h3>
+            </div>
+            <p className="text-xs text-slate-500">Esta acción borrará tus datos permanentemente.</p>
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={() => setShowDeleteModal(false)}
+                className="flex-1 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-white/10"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={async () => {
+                  await supabase.from("profiles").delete().eq("id", userData.id);
+                  await supabase.auth.signOut();
+                  window.location.href = "/";
+                }}
+                className="flex-1 py-2 text-xs font-bold rounded-xl bg-red-600 text-white hover:bg-red-700"
+              >
+                Eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <section>
+        <GraficaHistoryLevel level={Number(userData.level ?? 1.0)} id={userData.id} />
+      </section>
     </main>
   );
-};
-
-export default Porfile;
+}

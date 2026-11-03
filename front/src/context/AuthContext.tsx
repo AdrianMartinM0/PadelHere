@@ -1,262 +1,206 @@
-import { createContext, useEffect, useState, ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { apiClient } from "../api/apiClient";
+import React, { createContext, useState, useEffect } from "react";
+import { supabase } from "../supabase/client";
 
-interface UserData {
+export type UserData = {
   id: string;
-  name: string;
-  level: number;
-  desc: string;
-  img_perfil: string | null;
+  name?: string;
+  email?: string;
+  level?: number;
+  desc?: string;
+  avatar_url?: string;
+  img_perfil?: string;
+  role?: string;
+  club_id?: string;
+  [key: string]: any;
+};
+
+export type ClubData = {
+  id: string;
+  name?: string;
+  email?: string;
+  direccion?: string;
+  ciudad?: string;
   tel?: number;
-  reservas?: string[]; // Array de IDs de reserva
-}
+  desc?: string;
+  desc_club?: string;
+  img_perfil?: string;
+  [key: string]: any;
+};
 
-interface ClubData {
-  id: string;
-  name: string;
-  tel: number;
-  desc: string | null;
-  img_perfil: string | null;
-  direccion: string;
-}
-
-interface AuthContextType {
+export type AuthContextType = {
   isLoggedIn: boolean;
+  setIsLoggedIn: React.Dispatch<React.SetStateAction<boolean>>;
+  loading: boolean;
   token: string | null;
   email: string | null;
-  userType: string | null;
   userData: UserData | null;
+  setUserData: React.Dispatch<React.SetStateAction<UserData | null>>;
   clubData: ClubData | null;
+  setClubData: React.Dispatch<React.SetStateAction<ClubData | null>>;
+  userType: "user" | "club" | null;
+  setUserType: React.Dispatch<React.SetStateAction<"user" | "club" | null>>;
   reservaIds: string[];
-  setReservaIds: React.Dispatch<React.SetStateAction<string[]>>; // <--- TIPADO CORRECTO
-  login: (token: string) => void;
-  logout: () => void;
+  setReservaIds: React.Dispatch<React.SetStateAction<string[]>>;
   refreshUserData: () => Promise<void>;
-  updateUserLevel: (newLevel: number) => void;
-  updateClubDesc: (desc: string) => Promise<boolean>;
-  updateClubInfo: (info: Partial<ClubData>) => Promise<boolean>;
-  loading: boolean;
-}
+  updateUserLevel: (newLevel: number) => Promise<void>;
+};
 
-export const AuthContext = createContext<AuthContextType | undefined>(undefined);
+export const AuthContext = createContext<AuthContextType | null>(null);
 
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem("jwtToken"));
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [token, setToken] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
-  const [userType, setUserType] = useState<string | null>(null);
   const [userData, setUserData] = useState<UserData | null>(null);
   const [clubData, setClubData] = useState<ClubData | null>(null);
+  const [userType, setUserType] = useState<"user" | "club" | null>("user");
   const [reservaIds, setReservaIds] = useState<string[]>([]);
-  const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
 
-  // Función para obtener datos del usuario o club
-  const fetchUserData = async (userEmail: string): Promise<UserData | ClubData | null> => {
+  const loadProfileData = async (userId: string, currentEmail?: string) => {
     try {
-      const endpoint = userType === "club" ? "/club/club" : "/usuario/user";
-      const data = await apiClient.request<UserData | ClubData>(`${endpoint}?email=${userEmail}`);
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", userId)
+        .single();
 
-      if (userType === "club") {
-        return {
-          id: (data as any)._id ?? (data as any).id,
-          name: data.name,
-          tel: (data as any).tel ?? 0,
-          desc: data.desc || null,
-          img_perfil: data.img_perfil,
-          direccion: (data as any).direccion ?? "",
-        };
+      const userEmail = currentEmail || profile?.email;
+      const isClubUser = profile?.role === "club_admin" || profile?.role === "club";
+
+      if (profile) {
+        setUserData({
+          ...profile,
+          email: userEmail,
+          avatar_url: profile.avatar_url || profile.img_perfil
+        });
       } else {
-        setReservaIds((data as any).reservas || []);
-        return {
-          id: (data as any)._id ?? (data as any).id,
-          name: data.name,
-          level: (data as any).level ?? 0,
-          desc: data.desc || "",
-          img_perfil: data.img_perfil,
-          tel: (data as any).tel ?? 0,
-          reservas: (data as any).reservas || [], // Solo los IDs
-        };
+        setUserData({
+          id: userId,
+          email: userEmail,
+          level: 1.0,
+          name: userEmail?.split("@")[0] || "Jugador"
+        });
       }
-    } catch (error) {
-      console.error("Error fetching user data:", error);
-      setReservaIds([]);
-      return null;
-    }
-  };
 
-  // Refrescar datos del usuario
-  const refreshUserData = async () => {
-    if (!email || !userType) return;
+      if (isClubUser) {
+        setUserType("club");
 
-    const data = await fetchUserData(email);
-
-    if (userType === "club" && data) {
-      setClubData(data as ClubData);
-    } else if (data) {
-      setUserData(data as UserData);
-      setReservaIds((data as UserData).reservas || []);
-    }
-  };
-
-  // Actualizar nivel del usuario
-  const updateUserLevel = (newLevel: number) => {
-    if (userData) {
-      setUserData({
-        ...userData,
-        level: newLevel,
-      });
-    }
-  };
-
-  // Actualizar descripción del club
-  const updateClubDesc = async (desc: string): Promise<boolean> => {
-    if (!email || userType !== "club") return false;
-
-    try {
-      const formData = new FormData();
-      formData.append("email", email);
-      formData.append("desc", desc);
-
-      await apiClient.request("/club/update-desc", {
-        method: "POST",
-        body: formData,
-        headers: {},
-      });
-
-      await refreshUserData();
-      return true;
-    } catch (error) {
-      console.error("Error updating club description:", error);
-      return false;
-    }
-  };
-
-  // Actualizar información del club
-  const updateClubInfo = async (info: Partial<ClubData>): Promise<boolean> => {
-    if (!email || userType !== "club") return false;
-
-    try {
-      const formData = new FormData();
-      formData.append("email", email);
-
-      Object.entries(info).forEach(([key, value]) => {
-        if (value !== undefined && value !== null) {
-          formData.append(key, value.toString());
+        let fetchedClub = null;
+        if (profile?.club_id) {
+          const { data: cData } = await supabase
+            .from("clubs")
+            .select("*")
+            .eq("id", profile.club_id)
+            .single();
+          fetchedClub = cData;
         }
-      });
 
-      await apiClient.request("/club/update-info", {
-        method: "POST",
-        body: formData,
-        headers: {},
-      });
+        if (!fetchedClub && userEmail) {
+          const { data: cDataByEmail } = await supabase
+            .from("clubs")
+            .select("*")
+            .eq("email", userEmail)
+            .single();
+          fetchedClub = cDataByEmail;
+        }
 
-      await refreshUserData();
-      return true;
-    } catch (error) {
-      console.error("Error updating club info:", error);
-      return false;
+        if (fetchedClub) {
+          setClubData({
+            ...fetchedClub,
+            desc: fetchedClub.desc_club || fetchedClub.desc || ""
+          });
+        }
+      } else {
+        setUserType("user");
+        setClubData(null);
+      }
+    } catch (err) {
+      console.error("Error al cargar perfil en AuthContext:", err);
+      setUserData({
+        id: userId,
+        email: currentEmail,
+        level: 1.0,
+        name: currentEmail?.split("@")[0] || "Jugador"
+      });
+      setUserType("user");
+      setClubData(null);
     }
   };
 
-  // Login
-  const login = (newToken: string) => {
-    setToken(newToken);
-    localStorage.setItem("jwtToken", newToken);
+  const refreshUserData = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user) {
+      setToken(session.access_token);
+      await loadProfileData(session.user.id, session.user.email);
+    }
   };
 
-  // Logout
-  const logout = () => {
-    setToken(null);
-    setIsLoggedIn(false);
-    setEmail(null);
-    setUserType(null);
-    setUserData(null);
-    setClubData(null);
-    setReservaIds([]);
-    localStorage.removeItem("jwtToken");
+  const updateUserLevel = async (newLevel: number) => {
+    if (!userData?.id) return;
+    await supabase.from("profiles").update({ level: newLevel }).eq("id", userData.id);
+    setUserData(prev => prev ? { ...prev, level: newLevel } : null);
   };
 
-  // Verificar token cuando cambia
   useEffect(() => {
-    const verifyToken = async () => {
-      if (!token) {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        setIsLoggedIn(true);
+        setToken(session.access_token);
+        setEmail(session.user.email || null);
+        loadProfileData(session.user.id, session.user.email);
+      } else {
         setIsLoggedIn(false);
+        setToken(null);
         setEmail(null);
-        setUserType(null);
         setUserData(null);
         setClubData(null);
-        setReservaIds([]);
-        setLoading(false);
-        return;
-      }
-
-      try {
-        const data = await apiClient.request<{ email: string; user_type: string }>(`/usuario/verify-jwt?token=${token}`);
-
-        if (data.email && data.user_type) {
-          setIsLoggedIn(true);
-          setEmail(data.email);
-          setUserType(data.user_type);
-        } else {
-          logout();
-        }
-      } catch (error) {
-        console.error("Error verificando token:", error);
-        logout();
+        setUserType(null);
       }
       setLoading(false);
-    };
+    });
 
-    verifyToken();
-  }, [token]);
-
-  // Redirigir al quiz si el nivel es 0
-  useEffect(() => {
-    if (userData?.level === 0) navigate("/app/quiz");
-  }, [userData, navigate]);
-
-  // Cargar datos del usuario cuando se obtiene el email
-  useEffect(() => {
-    const loadUserData = async () => {
-      if (isLoggedIn && email && userType) {
-        const data = await fetchUserData(email);
-
-        if (userType === "club" && data) {
-          setClubData(data as ClubData);
-          setUserData(null);
-          setReservaIds([]);
-        } else if (data) {
-          setUserData(data as UserData);
-          setClubData(null);
-          setReservaIds((data as UserData).reservas || []);
-        }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setIsLoggedIn(true);
+        setToken(session.access_token);
+        setEmail(session.user.email || null);
+        loadProfileData(session.user.id, session.user.email);
+      } else {
+        setIsLoggedIn(false);
+        setToken(null);
+        setEmail(null);
+        setUserData(null);
+        setClubData(null);
+        setUserType(null);
       }
-    };
+      setLoading(false);
+    });
 
-    loadUserData();
-  }, [isLoggedIn, email, userType]);
+    return () => subscription.unsubscribe();
+  }, []);
 
-  const value: AuthContextType = {
-    isLoggedIn,
-    token,
-    email,
-    userType,
-    userData,
-    clubData,
-    reservaIds,
-    setReservaIds,
-    login,
-    logout,
-    refreshUserData,
-    updateUserLevel,
-    updateClubDesc,
-    updateClubInfo,
-    loading,
-  };
-
-  if (!loading)
-    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider
+      value={{
+        isLoggedIn,
+        setIsLoggedIn,
+        loading,
+        token,
+        email,
+        userData,
+        setUserData,
+        clubData,
+        setClubData,
+        userType,
+        setUserType,
+        reservaIds,
+        setReservaIds,
+        refreshUserData,
+        updateUserLevel
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 };

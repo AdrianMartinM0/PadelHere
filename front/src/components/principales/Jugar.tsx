@@ -1,498 +1,375 @@
-import { WS_URL } from "../../api/apiClient";
-import { useContext, useEffect, useRef, useState } from "react"
-import { Plus, MapPin, Calendar, Clock, X } from "lucide-react"
-import { Link, useNavigate } from "react-router-dom"
-import { AuthContext } from "../../context/AuthContext"
-import { apiClient } from "../../api/apiClient"
+import { useContext, useEffect, useState } from "react";
+import { Plus, MapPin, Calendar, Clock, X, Users, UserPlus, LogOut } from "lucide-react";
+import { AuthContext } from "../../context/AuthContext";
+import { partidosService, SlotName } from "../../supabase/partidos.service";
+import { clubsService } from "../../supabase/clubs.service";
 
-type Club = {
-  id: string
-  name: string
-  desc?: string
-}
-
-type UserProfile = {
-  _id: string
-  name: string
-  img_perfil?: string
-}
+type SlotPlayer = {
+  id: string;
+  name: string;
+  avatar_url?: string;
+  level?: number;
+};
 
 type Partido = {
-  _id: string
-  localizacion: string
-  fecha: string
-  hora: string
-  created_by: string
-  pareja1_jugador1?: string
-  pareja1_jugador2?: string
-  pareja2_jugador1?: string
-  pareja2_jugador2?: string
-  created_at: string
-  updated_at: string
-}
-
-// --- Utilidad para mostrar fecha/hora en la zona de Madrid ---
-const formatDateMadrid = (dateString: string) => {
-  if (!dateString) return "";
-  return new Date(dateString).toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
+  id: string;
+  localizacion: string;
+  fecha: string;
+  hora: string;
+  created_by: string;
+  club_id?: string;
+  p1_j1?: SlotPlayer | null;
+  p1_j2?: SlotPlayer | null;
+  p2_j1?: SlotPlayer | null;
+  p2_j2?: SlotPlayer | null;
 };
 
-const getNowInMadrid = () => {
-  const madridStr = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Madrid" }).replace(" ", "T");
-  return new Date(madridStr);
+type Club = {
+  id: string;
+  name: string;
 };
 
-const isPartidoFuturo = (partido: Partido) => {
-  if (!partido.fecha || !partido.hora) return false
-  const partidoDate = new Date(`${partido.fecha}T${partido.hora}:00`);
-  const nowMadrid = getNowInMadrid();
-  return partidoDate.getTime() > nowMadrid.getTime();
-}
-
-const isPartidoIncompleto = (partido: Partido) => {
-  // Devuelve true si algún slot está vacío (no hay 4 jugadores)
-  return !(
-    partido.pareja1_jugador1 &&
-    partido.pareja1_jugador2 &&
-    partido.pareja2_jugador1 &&
-    partido.pareja2_jugador2
-  );
-};
-
-const getPartidoDate = (partido: Partido) => {
-  if (!partido.fecha || !partido.hora) return new Date(0)
-  return new Date(`${partido.fecha}T${partido.hora}:00`)
-}
-
-const Jugar = () => {
-  const [showCreateForm, setShowCreateForm] = useState(false)
-  const [selectedClub, setSelectedClub] = useState<Club | null>(null)
-  const [formData, setFormData] = useState({
-    localizacion: "",
-    fecha: "",
-    hora: "",
-    maxPlayers: 4,
-  })
-
-  const [createError, setCreateError] = useState<string | null>(null)
-  const [createSuccess, setCreateSuccess] = useState<string | null>(null)
-  const [isCreating, setIsCreating] = useState(false)
-
-  const [partidos, setPartidos] = useState<Partido[]>([])
-  const [loadingPartidos, setLoadingPartidos] = useState(true)
-  const [userCache, setUserCache] = useState<Record<string, UserProfile>>({})
-
+export default function Jugar() {
   const { userData } = useContext(AuthContext)!;
-  const navigate = useNavigate()
-  const wsRef = useRef<WebSocket | null>(null);
+  const [partidos, setPartidos] = useState<Partido[]>([]);
+  const [clubs, setClubs] = useState<Club[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // --- fetchPartidos: muestra todos los partidos incompletos y no pasados ---
-  const fetchPartidos = async () => {
-    setLoadingPartidos(true)
+  const [form, setForm] = useState({
+    localizacion: "",
+    club_id: "",
+    fecha: "",
+    hora: ""
+  });
+
+  const loadData = async () => {
+    setLoading(true);
     try {
-      let data: Partido[] = await apiClient.request<Partido[]>("/partido/")
-      data = data
-        .filter((p: Partido) => {
-          // Mostrar todos los partidos que no estén completos y no estén pasados
-          return isPartidoFuturo(p) && isPartidoIncompleto(p);
-        })
-        .sort((a: Partido, b: Partido) => getPartidoDate(a).getTime() - getPartidoDate(b).getTime())
-      setPartidos(data)
-      // Refresca usuarios de todos los slots de la lista visible
-      const allIds = new Set<string>()
-      data.forEach((p: Partido) => {
-        [p.pareja1_jugador1, p.pareja1_jugador2, p.pareja2_jugador1, p.pareja2_jugador2]
-          .forEach((slot) => {
-            if (slot && typeof slot === "string") allIds.add(slot)
-          })
-      })
-      const idsToFetch = Array.from(allIds).filter(id => !(id in userCache))
-      if (idsToFetch.length > 0) {
-        Promise.all(
-          idsToFetch.map(id =>
-            apiClient.request<UserProfile>(`/usuario/${id}`)
-              .then(profile => profile ? { id, profile } : null)
-              .catch(() => null)
-          )
-        ).then(results => {
-          const newCache: Record<string, UserProfile> = {}
-          results.forEach(res => {
-            if (res && res.profile) {
-              newCache[res.id] = res.profile
-            }
-          })
-          setUserCache(prev => ({ ...prev, ...newCache }))
-        })
-      }
-    } catch {
-      setPartidos([])
+      const [partidosData, clubsData] = await Promise.all([
+        partidosService.listPartidos(),
+        clubsService.getAllClubs().catch(() => [])
+      ]);
+      setPartidos((partidosData as Partido[]) || []);
+      setClubs(clubsData || []);
+    } catch (err: any) {
+      console.error("Error al cargar partidos:", err);
+    } finally {
+      setLoading(false);
     }
-    setLoadingPartidos(false)
-  }
+  };
 
   useEffect(() => {
-    if (wsRef.current) return;
-    const ws = new WebSocket(`${WS_URL}/ws/partidos`);
-    wsRef.current = ws;
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.event === "new_player") {
-          fetchPartidos();
-        }
-      } catch {}
-    };
-    ws.onclose = () => { wsRef.current = null; };
-    return () => { ws.close(); };
+    loadData();
   }, []);
 
-  useEffect(() => {
-    fetchPartidos();
-  }, []);
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
 
-  useEffect(() => {
-    if (userData !== undefined) {
-      fetchPartidos();
+    const loc = form.club_id
+      ? clubs.find((c) => c.id === form.club_id)?.name || form.localizacion
+      : form.localizacion;
+
+    if (!loc || !form.fecha || !form.hora) {
+      setErrorMsg("Completa todos los campos para organizar el partido.");
+      return;
     }
-  }, [userData]);
 
-  const handleOpenCreateForm = () => {
-    setCreateError(null)
-    setCreateSuccess(null)
-    setIsCreating(false)
-    setShowCreateForm(true)
-  }
-
-  const handleCloseCreateForm = () => {
-    setCreateError(null)
-    setCreateSuccess(null)
-    setShowCreateForm(false)
-    setIsCreating(false)
-  }
-
-  const handleInputChange = (
-    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
-  ) => {
-    const { name, value } = e.target
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }))
-  }
-
-  const handleCreateMatch = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (isCreating) return;
-    setIsCreating(true)
-    setCreateError(null)
-    setCreateSuccess(null)
+    setSubmitting(true);
     try {
-      const body = {
-        localizacion: formData.localizacion,
-        fecha: formData.fecha,
-        hora: formData.hora,
-      }
-      const userId = userData?.id
-
-      await apiClient.request(`/partido/?user_id=${userId}`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      })
-
-      await fetchPartidos();
-
-      setCreateSuccess("¡Partido creado correctamente!")
-      setFormData({
-        localizacion: "",
-        fecha: "",
-        hora: "",
-        maxPlayers: 4,
-      })
-      setSelectedClub(null)
-      setTimeout(() => {
-        handleCloseCreateForm()
-      }, 1200)
-    } catch (error: any) {
-      setCreateError(error.message || "Error inesperado")
-      setIsCreating(false)
-    }
-  }
-
-  const handleJoin = async (partidoId: string, slot: string) => {
-    try {
-      const userId = userData?.id;
-      if (!userId) return console.error("Debes iniciar sesión para unirte.");
-      await apiClient.request(`/partido/${partidoId}/join/${slot}?user_id=${userId}`, {
-        method: "POST"
+      await partidosService.createPartido({
+        localizacion: loc,
+        fecha: form.fecha,
+        hora: form.hora,
+        club_id: form.club_id || undefined
       });
-      // No hace falta recargar aquí: el WebSocket lo hará
-    } catch (e) {
-      console.error("Error al unirse al partido");
+      setShowModal(false);
+      setForm({ localizacion: "", club_id: "", fecha: "", hora: "" });
+      await loadData();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Error al organizar el partido.");
+    } finally {
+      setSubmitting(false);
     }
-  }
+  };
 
-  // NUEVO: función para salir de un partido en el slot correspondiente
-  const handleLeave = async (partidoId: string, slot: string) => {
+  const handleJoin = async (partidoId: string, slot: SlotName) => {
+    if (!userData?.id) return;
     try {
-      const userId = userData?.id;
-      if (!userId) return console.error("Debes iniciar sesión para salir.");
-      await apiClient.request(`/partido/${partidoId}/leave/${slot}?user_id=${userId}`, {
-        method: "POST"
-      });
-      // El WebSocket actualizará los slots
-    } catch (e) {
-      console.error("Error al salir del partido");
+      await partidosService.joinSlot(partidoId, slot);
+      await loadData();
+    } catch (err: any) {
+      console.error("Error al unirse:", err);
     }
-  }
+  };
 
-  const LeaveButton = ({ partidoId, slot }: { partidoId: string, slot: string }) => (
-    <button
-      className="w-5 h-5 rounded-full border-2 border-red-500 flex items-center justify-center bg-white text-red-600 hover:bg-red-100 transition absolute -top-2 -right-2 z-10"
-      title="Salir del partido"
-      onClick={() => handleLeave(partidoId, slot)}
-      style={{ fontSize: 12, lineHeight: 1, padding: 0 }}
-    >
-      <X size={16} className="text-red-600" strokeWidth={3} />
-    </button>
-  );
+  const handleLeave = async (partidoId: string, slot: SlotName) => {
+    if (!userData?.id) return;
+    try {
+      await partidosService.leaveSlot(partidoId, slot);
+      await loadData();
+    } catch (err: any) {
+      console.error("Error al salir:", err);
+    }
+  };
 
-  const PlayerCircle = ({
-    userId,
-    partidoId,
-    slot
-  }: {
-    userId: string | null | undefined,
-    partidoId: string,
-    slot: string
-  }) => {
-    const isOwnSlot = userId && userData?.id && userId === userData.id;
-    const profile = userId ? userCache[userId] : undefined;
+  const renderSlot = (partido: Partido, slotKey: SlotName, player?: SlotPlayer | null, label: string = "") => {
+    const isCurrentUser = player?.id === userData?.id;
+    const isOccupied = !!player;
 
     return (
-      <div className="relative flex items-center justify-center">
-        {isOwnSlot && <LeaveButton partidoId={partidoId} slot={slot} />}
-        {!userId ? (
-          <button
-            className="w-12 h-12 rounded-full border-2 border-blue-500 flex items-center justify-center bg-transparent hover:bg-blue-50 dark:hover:bg-blue-900 transition"
-            title="Unirse"
-            onClick={() => handleJoin(partidoId, slot)}
-          >
-            <Plus size={28} className="text-blue-600 dark:text-blue-300" />
-          </button>
-        ) : (
-          <Link
-            to={`/app/usuario/${userId}`}
-            className="w-12 h-12 rounded-full border-2 border-blue-500 flex items-center justify-center overflow-hidden bg-white dark:bg-gray-800 hover:shadow-lg transition"
-            title={profile?.name}
-            onClick={() => navigate(`/perfil/${userId}`)}
-            type="button"
-          >
-            {profile?.img_perfil ? (
-              <img
-                src={`data:image/jpeg;base64,${profile.img_perfil}`}
-                alt={profile.name || "Jugador"}
-                className="w-full h-full object-cover"
-              />
+      <div className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-[#161A26]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden ${
+            isOccupied ? "bg-blue-600 text-white shadow-sm" : "border border-dashed border-slate-300 dark:border-slate-700 text-slate-400"
+          }`}>
+            {isOccupied ? (player?.avatar_url ? (
+              <img src={player.avatar_url} alt={player.name} className="w-full h-full object-cover" />
             ) : (
-              <span className="font-bold text-blue-700 dark:text-blue-200 text-lg">
-                {profile?.name?.[0]?.toUpperCase() || "?"}
+              (player?.name?.[0] || "U").toUpperCase()
+            )) : (
+              "+"
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              {isOccupied ? player?.name : label}
+            </p>
+            {isOccupied && player?.level !== undefined && (
+              <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono">
+                Nv. {player.level}
               </span>
             )}
-          </Link>
-        )}
-      </div>
-    );
-  };
-
-  const PartidoCard = (partido: Partido) => {
-    return (
-      <div
-        key={partido._id}
-        className="bg-white dark:bg-gray-900 rounded-lg shadow-md mb-6 flex flex-row items-center w-full min-h-[164px] border border-blue-600 dark:border-blue-900 py-4 px-2"
-      >
-        <div className="flex flex-col justify-center items-center gap-5 w-20">
-          <PlayerCircle userId={partido.pareja1_jugador1 ?? null} partidoId={partido._id} slot="pareja1_jugador1" />
-          <PlayerCircle userId={partido.pareja1_jugador2 ?? null} partidoId={partido._id} slot="pareja1_jugador2" />
-        </div>
-        <div className="flex-1 flex flex-col justify-center items-center px-2 text-center">
-          <div className="flex items-center gap-2 text-blue-600 dark:text-blue-300 font-semibold text-lg mb-3 justify-center">
-            <MapPin size={18} />
-            {partido.localizacion}
-          </div>
-          <div className="flex flex-wrap justify-center items-center gap-4 text-gray-700 dark:text-gray-200 text-base mb-2">
-            <span className="flex items-center gap-1">
-              <Calendar size={16} /> {partido.fecha}
-            </span>
-            <span className="flex items-center gap-1">
-              <Clock size={16} /> {partido.hora}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2 text-xs text-gray-500 dark:text-gray-400 justify-center">
-            <span>Creado el {formatDateMadrid(partido.created_at)}</span>
-            <span>Actualizado el {formatDateMadrid(partido.updated_at)}</span>
           </div>
         </div>
-        <div className="flex flex-col justify-center items-center gap-5 w-20">
-          <PlayerCircle userId={partido.pareja2_jugador1 ?? null} partidoId={partido._id} slot="pareja2_jugador1" />
-          <PlayerCircle userId={partido.pareja2_jugador2 ?? null} partidoId={partido._id} slot="pareja2_jugador2" />
-        </div>
-      </div>
-    );
-  };
 
-  const SkeletonCard = () => (
-    <div className="bg-white dark:bg-gray-900 rounded-lg shadow-md mb-6 flex flex-row items-center w-full min-h-[164px] border border-blue-300 dark:border-blue-900 py-4 px-2 animate-pulse">
-      <div className="flex flex-col justify-center items-center gap-5 w-20">
-        <div className="w-12 h-12 rounded-full border-2 border-blue-200 dark:border-blue-800 bg-blue-100 dark:bg-blue-900" />
-        <div className="w-12 h-12 rounded-full border-2 border-blue-100 dark:border-blue-900 bg-blue-50 dark:bg-gray-800" />
-      </div>
-      <div className="flex-1 flex flex-col justify-center items-center px-2 text-center gap-2">
-        <div className="h-5 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-2" />
-        <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-2" />
-        <div className="h-3 bg-gray-100 dark:bg-gray-800 rounded w-2/6 mb-1" />
-        <div className="h-3 bg-gray-100 dark:bg-gray-800 rounded w-2/6" />
-      </div>
-      <div className="flex flex-col justify-center items-center gap-5 w-20">
-        <div className="w-12 h-12 rounded-full border-2 border-blue-100 dark:border-blue-900 bg-blue-50 dark:bg-gray-800" />
-        <div className="w-12 h-12 rounded-full border-2 border-blue-200 dark:border-blue-800 bg-blue-100 dark:bg-blue-900" />
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="flex flex-col items-center justify-start gap-4 min-h-screen w-full pb-10">
-      <div className="w-full mt-8 mb-4 px-2">
-        <div className="bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-900 dark:to-blue-800 rounded-lg shadow-lg p-6 text-white w-full">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
-            <div className="mb-4 sm:mb-0">
-              <h1 className="text-2xl font-bold mb-2">¿Listo para jugar?</h1>
-              <p className="text-blue-100 dark:text-blue-200">Crea un nuevo partido o únete a uno existente</p>
-            </div>
-            <button
-              onClick={handleOpenCreateForm}
-              className="bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-200 hover:bg-blue-50 dark:hover:bg-gray-900 px-6 py-3 rounded-lg font-semibold transition-colors flex items-center gap-2 shadow-md"
-            >
-              <Plus size={20} />
-              Crear Partido
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="w-full px-2">
-        <div className="w-full bg-[#fff6] dark:bg-[#111a] rounded-lg shadow-md p-6">
-          <h2 className="text-2xl font-bold mb-4 text-center text-gray-900 dark:text-gray-100">Partidos Disponibles</h2>
-          {loadingPartidos ? (
-            <>
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </>
-          ) : partidos.length === 0 ? (
-            <div className="text-center text-gray-500 dark:text-gray-400 py-8">No hay partidos disponibles por ahora.</div>
+        <div>
+          {isOccupied ? (
+            isCurrentUser && (
+              <button
+                onClick={() => handleLeave(partido.id, slotKey)}
+                title="Salir de la plaza"
+                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            )
           ) : (
-            partidos.map((partido) => PartidoCard(partido))
+            <button
+              onClick={() => handleJoin(partido.id, slotKey)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 transition-colors"
+            >
+              <UserPlus className="w-3 h-3" />
+              Unirse
+            </button>
           )}
         </div>
       </div>
+    );
+  };
 
-      {showCreateForm && (
-        <>
-          <div
-            className="fixed inset-0 bg-[#ACD3FF] bg-opacity-50 dark:bg-[#1a273a]/60 z-40"
-            onClick={handleCloseCreateForm}
-          ></div>
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-gray-900 rounded-lg shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
-              <div className="p-6">
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100">Crear Nuevo Partido</h2>
-                </div>
+  const hasMatches = partidos.length > 0;
 
-                {createError && (
-                  <div className="mb-2 text-red-600 dark:text-red-400 font-medium">{createError}</div>
-                )}
-                {createSuccess && (
-                  <div className="mb-2 text-green-600 dark:text-green-400 font-medium">{createSuccess}</div>
-                )}
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {/* CABECERA */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-white/10">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            Partidos Abiertos
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Encuentra un partido a tu nivel o únete a una pista incompleta.
+          </p>
+        </div>
 
-                <form onSubmit={handleCreateMatch} className="space-y-4">
-                  <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">
-                      <MapPin size={16} className="inline mr-1" />
-                      Ubicación
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        name="localizacion"
-                        value={formData.localizacion}
-                        onChange={handleInputChange}
-                        placeholder="Ej: Madrid, Parque del Oeste..."
-                        className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:text-gray-100"
-                        required
-                        disabled={!!selectedClub}
-                      />
+        {/* Botón superior visible SOLO cuando hay partidos existentes */}
+        {!loading && hasMatches && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-all text-sm shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Organizar Partido
+          </button>
+        )}
+      </div>
+
+      {/* LISTADO O ESTADO VACÍO */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-pulse">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-64 rounded-2xl bg-slate-200 dark:bg-[#12151E]" />
+          ))}
+        </div>
+      ) : !hasMatches ? (
+        <div className="text-center py-16 px-4 bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10">
+          <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+          <h3 className="font-bold text-slate-900 dark:text-white mb-1">No hay partidos abiertos</h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm mx-auto mb-5">
+            Sé el primero en organizar un partido en tu club preferido.
+          </p>
+          {/* Único botón disponible cuando la lista está vacía */}
+          <button
+            onClick={() => setShowModal(true)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Organizar Partido
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {partidos.map((partido) => {
+            const occupiedCount = [partido.p1_j1, partido.p1_j2, partido.p2_j1, partido.p2_j2].filter(Boolean).length;
+            const isFull = occupiedCount === 4;
+
+            return (
+              <div
+                key={partido.id}
+                className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 p-5 shadow-sm hover:border-slate-300 dark:hover:border-white/20 transition-all flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400">
+                      <MapPin className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{partido.localizacion}</span>
                     </div>
-                    {selectedClub && (
-                      <div className="mt-1 text-xs text-blue-700 dark:text-blue-300 flex items-center gap-1">
-                        <MapPin size={14} /> Club seleccionado: <span className="font-semibold">{selectedClub.name}</span>
+                    <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                      isFull
+                        ? "bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300"
+                        : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40"
+                    }`}>
+                      {occupiedCount}/4 Plazas
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 mb-4 pb-3 border-b border-slate-100 dark:border-white/5">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5" />
+                      {partido.fecha}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {partido.hora}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Pareja 1</span>
+                      <div className="space-y-1.5">
+                        {renderSlot(partido, "pareja1_jugador1", partido.p1_j1, "Plaza 1")}
+                        {renderSlot(partido, "pareja1_jugador2", partido.p1_j2, "Plaza 2")}
                       </div>
-                    )}
+                    </div>
+
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Pareja 2</span>
+                      <div className="space-y-1.5">
+                        {renderSlot(partido, "pareja2_jugador1", partido.p2_j1, "Plaza 3")}
+                        {renderSlot(partido, "pareja2_jugador2", partido.p2_j2, "Plaza 4")}
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">
-                      <Calendar size={16} className="inline mr-1" />
-                      Fecha
-                    </label>
-                    <input
-                      type="date"
-                      name="fecha"
-                      value={formData.fecha}
-                      onChange={handleInputChange}
-                      min={new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" })}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:text-gray-100"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">
-                      <Clock size={16} className="inline mr-1" />
-                      Hora
-                    </label>
-                    <input
-                      type="time"
-                      name="hora"
-                      value={formData.hora}
-                      onChange={handleInputChange}
-                      className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:text-gray-100"
-                      required
-                    />
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-3 pt-4">
-                    <button
-                      type="button"
-                      onClick={handleCloseCreateForm}
-                      className="flex-1 px-4 py-2 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 rounded-md hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-                      disabled={isCreating}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 px-4 py-2 bg-blue-600 dark:bg-blue-800 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-900 transition-colors"
-                      disabled={isCreating}
-                    >
-                      {isCreating ? "Creando..." : "Crear Partido"}
-                    </button>
-                  </div>
-                </form>
+                </div>
               </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* MODAL ORGANIZAR PARTIDO */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-white/10">
+              <h3 className="font-bold text-lg text-slate-900 dark:text-white">Organizar Partido</h3>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
+
+            {errorMsg && (
+              <div className="p-2.5 text-xs text-red-600 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-800/40">
+                {errorMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleCreate} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Club o Instalación
+                </label>
+                {clubs.length > 0 ? (
+                  <select
+                    value={form.club_id}
+                    onChange={(e) => setForm({ ...form, club_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#1B202E] text-slate-900 dark:text-white text-sm"
+                  >
+                    <option value="">Selecciona un club...</option>
+                    {clubs.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={form.localizacion}
+                    onChange={(e) => setForm({ ...form, localizacion: e.target.value })}
+                    placeholder="Ej. Club Padel Indoor"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#1B202E] text-slate-900 dark:text-white text-sm"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Fecha</label>
+                  <input
+                    type="date"
+                    value={form.fecha}
+                    onChange={(e) => setForm({ ...form, fecha: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#1B202E] text-slate-900 dark:text-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Hora</label>
+                  <input
+                    type="time"
+                    value={form.hora}
+                    onChange={(e) => setForm({ ...form, hora: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#1B202E] text-slate-900 dark:text-white text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 rounded-xl text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {submitting ? "Guardando..." : "Organizar Partido"}
+                </button>
+              </div>
+            </form>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
 }
-export default Jugar

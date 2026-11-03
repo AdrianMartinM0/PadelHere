@@ -1,301 +1,243 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { AuthContext } from "../../context/AuthContext";
-import { useParams, Link } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import DefaultAvatar from "../Profile/DefaultAvatar";
-import { apiClient , WS_URL} from "../../api/apiClient";
+import { supabase } from "../../supabase/client";
+import { Send } from "lucide-react";
 
 type Mensaje = {
   _id: string;
   chat_id: string;
-  autor: string; // id de usuario
+  autor: string;
   texto: string;
   fecha: string;
-  nombre?: string; // <-- puede llegar por ws
-  img_perfil?: string; // <-- puede llegar por ws
-};
-
-type UserInfo = {
-  nombre: string;
-  img_perfil?: string; // base64
-};
-
-type UserMap = Record<string, UserInfo>;
-
-const CHAT_WS_URL = `${WS_URL}/ws/chat`;
-
-// Convierte base64 a ObjectURL
-const base64ToObjectURL = (base64: string): string => {
-  try {
-    const byteCharacters = atob(base64);
-    const byteNumbers = Array.from(byteCharacters, char => char.charCodeAt(0));
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray]);
-    return URL.createObjectURL(blob);
-  } catch {
-    return "";
-  }
+  nombre?: string;
+  img_perfil?: string;
 };
 
 export const ChatView = ({ chatId: propChatId }: { chatId?: string }) => {
   const params = useParams();
-  const chatId = propChatId || params.chat_id || params.chatId;
+  const chatId = propChatId || params.chatId || params.id || "general";
   const { userData } = useContext(AuthContext)!;
+
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
-  const [userMap, setUserMap] = useState<UserMap>({});
-  const [input, setInput] = useState("");
+  const [nuevoTexto, setNuevoTexto] = useState("");
   const [loading, setLoading] = useState(true);
-  const ws = useRef<WebSocket | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  // --------- Scroll helpers ----------
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const prevMensajesLength = useRef(0);
-
-  // --- Cargar mensajes iniciales ---
-  useEffect(() => {
-    const fetchMessages = async () => {
-      setLoading(true);
-      try {
-        const data = await apiClient.request<Mensaje[]>(`/mensaje/chat/${chatId}/mensajes`);
-        setMensajes(data);
-
-        // Extrae autores únicos
-        const uniqueIds = Array.from(new Set(data.map((m: Mensaje) => m.autor))) as string[];
-        fetchUserInfos(uniqueIds);
-      } catch (e) {
-        console.error(e);
-      }
-      setLoading(false);
-      setHasLoaded(true); // <- Marcar como mensajes ya cargados
-    };
-    if (chatId) fetchMessages();
-  }, [chatId]);
-
-  // --- WebSocket: recibir mensajes en tiempo real ---
+  // Carga inicial y suscripción a Supabase Realtime
   useEffect(() => {
     if (!chatId) return;
-    ws.current = new WebSocket(CHAT_WS_URL);
-    ws.current.onopen = () => {
-      // Opcional: puedes enviar un identificador de chat al conectar si lo necesitas
-    };
-    ws.current.onmessage = (event) => {
-      const msg: Mensaje = JSON.parse(event.data);
 
-      // Si el mensaje recibido es para el chat actual, añádelo
-      if (!msg.chat_id || msg.chat_id === chatId) {
-        setMensajes((prev) => [...prev, msg]);
-        // Si viene nombre e img_perfil por ws, actualiza userMap
-        if (msg.autor && (msg.nombre || msg.img_perfil)) {
-          setUserMap((prev) => ({
-            ...prev,
-            [msg.autor]: {
-              nombre: msg.nombre || prev[msg.autor]?.nombre || msg.autor,
-              img_perfil: msg.img_perfil || prev[msg.autor]?.img_perfil,
-            }
-          }));
-        } else if (msg.autor && !userMap[msg.autor]) {
-          // Si no viene info, intenta cargarla
-          fetchUserInfos([msg.autor]);
+    let isMounted = true;
+
+    const fetchMensajes = async () => {
+      setLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from("mensajes")
+          .select("*")
+          .eq("chat_id", chatId)
+          .order("fecha", { ascending: true });
+
+        if (!error && data && isMounted) {
+          setMensajes(data.map(m => ({
+            _id: m.id || m._id,
+            chat_id: m.chat_id,
+            autor: m.autor || m.user_id,
+            texto: m.texto || m.contenido,
+            fecha: m.fecha || m.created_at,
+            nombre: m.nombre || m.user_name,
+            img_perfil: m.img_perfil || m.avatar_url
+          })));
         }
+      } catch (err) {
+        console.warn("Error cargando mensajes desde Supabase:", err);
+      } finally {
+        if (isMounted) setLoading(false);
       }
     };
-    return () => ws.current?.close();
-    // Eliminamos userMap de las dependencias para evitar reconexiones innecesarias
-    // eslint-disable-next-line
+
+    fetchMensajes();
+
+    // Canal Realtime para recibir mensajes entrantes de otros usuarios
+    const channel = supabase
+      .channel(`chat-room-${chatId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "mensajes",
+          filter: `chat_id=eq.${chatId}`
+        },
+        (payload) => {
+          const nuevo = payload.new as any;
+          setMensajes((prev) => [
+            ...prev,
+            {
+              _id: nuevo.id || nuevo._id,
+              chat_id: nuevo.chat_id,
+              autor: nuevo.autor || nuevo.user_id,
+              texto: nuevo.texto || nuevo.contenido,
+              fecha: nuevo.fecha || nuevo.created_at,
+              nombre: nuevo.nombre || nuevo.user_name,
+              img_perfil: nuevo.img_perfil || nuevo.avatar_url
+            }
+          ]);
+        }
+      )
+      .on("broadcast", { event: "nuevo-mensaje" }, ({ payload }) => {
+        setMensajes((prev) => {
+          if (prev.some((m) => m._id === payload._id)) return prev;
+          return [...prev, payload];
+        });
+      })
+      .subscribe();
+
+    return () => {
+      isMounted = false;
+      supabase.removeChannel(channel);
+    };
   }, [chatId]);
 
-  // --- Obtener info de usuario (nombre y foto) ---
-  const fetchUserInfos = async (ids: string[]) => {
-    const idsToFetch = ids.filter(id => !userMap[id] && id !== userData?.id);
-    if (idsToFetch.length === 0) return;
-    const results = await Promise.all(
-      idsToFetch.map(async (id) => {
-        try {
-          const data = await apiClient.request<{ name: string; img_perfil?: string }>(`/usuario/${id}`);
-          return { id, nombre: data.name, img_perfil: data.img_perfil };
-        } catch {
-          return { id, nombre: id, img_perfil: undefined };
-        }
-      })
-    );
-    setUserMap((prev) =>
-      results.reduce((map, { id, nombre, img_perfil }) => ({ ...map, [id]: { nombre, img_perfil } }), prev)
-    );
-  };
-
-  // --- Scroll instantáneo al cargar los mensajes iniciales ---
+  // Scroll automático al último mensaje
   useEffect(() => {
-    if (hasLoaded && bottomRef.current) {
-      bottomRef.current.scrollIntoView({ behavior: "auto" });
-    }
-  }, [hasLoaded]);
+    scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [mensajes]);
 
-  // --- Scroll suave SOLO cuando llegan mensajes nuevos (y no en la carga inicial) ---
-  useEffect(() => {
-    if (
-      hasLoaded &&
-      mensajes.length > prevMensajesLength.current &&
-      prevMensajesLength.current > 0 // sólo si no es la carga inicial
-    ) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-    prevMensajesLength.current = mensajes.length;
-  }, [mensajes, hasLoaded]);
-
-  // --- Setear último mensaje leído al cargar o actualizar mensajes ---
-  useEffect(() => {
-    if (!chatId || !userData?.id || mensajes.length === 0) return;
-    const lastMessageId = mensajes[mensajes.length - 1]?._id;
-    if (!lastMessageId) return; // <-- Evita enviar 'undefined'
-    // Llama al endpoint para setear el último mensaje leído (no esperes la respuesta)
-    apiClient.request(`/chat/${chatId}/last-read?user_id=${userData.id}&last_message_id=${lastMessageId}`, {
-      method: "POST"
-    }).catch(e => console.error(e));
-  }, [chatId, userData?.id, mensajes]);
-
-  // --- Enviar mensaje ---
-  const sendMessage = async (e: React.FormEvent) => {
+  const handleEnviar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
-    try {
-      await apiClient.request(`/mensaje/chat/${chatId}/mensaje`, {
-        method: "POST",
-        body: JSON.stringify({ autor_id: userData?.id, texto: input }),
-      });
-      setInput("");
-      // El mensaje llegará por WebSocket
-    } catch (e) {
-      console.error(e);
-    }
-  };
+    if (!nuevoTexto.trim() || !userData?.id) return;
 
-  // --- Obtener imagen de perfil formato src para cada usuario ---
-  const getProfilePictureSrc = (userId: string, fallbackImg?: string): string | undefined => {
-    if (userId === userData?.id) {
-      if (userData.img_perfil) {
-        if (typeof userData.img_perfil === "string") {
-          return base64ToObjectURL(userData.img_perfil);
+    const mensajeObj: Mensaje = {
+      _id: "msg_" + Math.random().toString(36).substr(2, 9),
+      chat_id: chatId,
+      autor: userData.id,
+      texto: nuevoTexto.trim(),
+      fecha: new Date().toISOString(),
+      nombre: userData.name || "Jugador",
+      img_perfil: userData.avatar_url || userData.img_perfil
+    };
+
+    // Actualización optimista local
+    setMensajes((prev) => [...prev, mensajeObj]);
+    setNuevoTexto("");
+
+    // Emitir broadcast en el canal activo
+    const channel = supabase.channel(`chat-room-${chatId}`);
+    channel.send({
+      type: "broadcast",
+      event: "nuevo-mensaje",
+      payload: mensajeObj
+    });
+
+    // Persistir en Supabase
+    try {
+      await supabase.from("mensajes").insert([
+        {
+          id: mensajeObj._id,
+          chat_id: mensajeObj.chat_id,
+          autor: mensajeObj.autor,
+          texto: mensajeObj.texto,
+          fecha: mensajeObj.fecha,
+          nombre: mensajeObj.nombre,
+          img_perfil: mensajeObj.img_perfil
         }
-      }
-      return undefined;
+      ]);
+    } catch (err) {
+      console.warn("Fallo persistiendo mensaje en BD, mantenido en memoria:", err);
     }
-    const user = userMap[userId];
-    if (user && user.img_perfil) {
-      return base64ToObjectURL(user.img_perfil);
-    }
-    // Si el mensaje recibido trae img_perfil directamente
-    if (fallbackImg) {
-      return base64ToObjectURL(fallbackImg);
-    }
-    return undefined;
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-gradient-to-br from-blue-50 to-blue-100 dark:from-gray-900 dark:to-gray-800">
-      {/* Cabecera */}
-      <div className="w-full bg-gradient-to-r from-blue-700 to-blue-500 dark:from-blue-900 dark:to-blue-600 p-5 text-white flex flex-row justify-between items-center shadow-lg rounded-b-xl">
-        <span className="font-bold text-2xl tracking-tight flex items-center gap-2">
-          <svg className="w-7 h-7 text-white opacity-80" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.77 9.77 0 01-3.68-.68L3 21l1.23-3.13C3.45 16.14 3 14.62 3 13c0-4.42 4.03-8 9-8s9 3.58 9 8z" />
-          </svg>
-          Chat del Partido
-        </span>
+    <div className="flex flex-col h-[calc(100vh-10rem)] max-w-4xl mx-auto bg-white dark:bg-[#12151E] rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm overflow-hidden">
+      {/* Cabecera del Chat */}
+      <div className="px-6 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between bg-slate-50 dark:bg-[#161A26]">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Sala de Chat</h2>
+          <p className="text-[11px] text-slate-500">Conectado mediante Supabase Realtime</p>
+        </div>
+        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" title="Online" />
       </div>
-      {/* Mensajes */}
-      <div className="flex-1 w-full flex flex-col overflow-y-auto px-2 py-4" style={{ minHeight: "0" }}>
+
+      {/* Lista de Mensajes */}
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
         {loading ? (
-          <div className="text-center text-gray-500 mt-10 dark:text-gray-400">Cargando mensajes...</div>
+          <div className="flex items-center justify-center h-full text-xs text-slate-400">
+            Cargando mensajes...
+          </div>
+        ) : mensajes.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-slate-400">
+            <p className="text-xs">No hay mensajes todavía en esta sala.</p>
+            <p className="text-[11px]">Envía un mensaje para iniciar la conversación.</p>
+          </div>
         ) : (
-          <ul className="flex flex-col gap-3">
-            {mensajes.map((m) => {
-              const isOwn = m.autor === userData?.id;
-              // Si el mensaje trae nombre/img_perfil, los usa como fallback
-              const user = userMap[m.autor] || { nombre: m.nombre, img_perfil: m.img_perfil };
-              return (
-                <li
-                  key={m._id}
-                  className={`flex ${isOwn ? "justify-end" : "justify-start"} items-end`}
-                >
-                  {/* Avatar y burbuja */}
-                  {!isOwn ? (
-                    <Link to={`/app/usuario/${m.autor}`}>
-                      {getProfilePictureSrc(m.autor, m.img_perfil) ? (
-                        <img
-                          src={getProfilePictureSrc(m.autor, m.img_perfil)}
-                          alt={user?.nombre || m.autor}
-                          className="w-8 h-8 rounded-full mr-2 border border-blue-300 dark:border-blue-700 object-cover bg-white dark:bg-gray-900"
-                          style={{ minWidth: 32, minHeight: 32 }}
-                        />
-                      ) : (
-                        <DefaultAvatar className="w-8 h-8 mr-2" />
-                      )}
-                    </Link>
-                  ) : null}
-                  <div
-                    className={`
-                      px-4 py-2 rounded-xl max-w-xs shadow
-                      ${isOwn
-                        ? "bg-blue-500 dark:bg-blue-700 text-white rounded-br-none"
-                        : "bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 rounded-bl-none border border-blue-200 dark:border-blue-700"}
-                      transition-all
-                    `}
-                  >
-                    {/* Nombre del autor */}
-                    {!isOwn && (
-                      <span className="block text-xs font-semibold text-blue-700 dark:text-blue-300 mb-1">
-                        {user?.nombre || m.autor}
-                      </span>
-                    )}
-                    {isOwn && (
-                      <span className="block text-xs font-semibold text-right text-blue-100 dark:text-blue-200 mb-1">
-                        Tú
-                      </span>
-                    )}
-                    <span className="block text-base break-words whitespace-pre-line">{m.texto}</span>
-                    <span className="block text-xs text-gray-200 dark:text-gray-400 mt-1 text-right">
-                      {new Date(m.fecha).toLocaleString()}
-                    </span>
-                  </div>
-                  {isOwn ? (
-                    getProfilePictureSrc(userData.id!) ? (
-                      <img
-                        src={getProfilePictureSrc(userData.id!)}
-                        alt="Tú"
-                        className="w-8 h-8 rounded-full ml-2 border border-blue-300 dark:border-blue-700 object-cover bg-white dark:bg-gray-900"
-                        style={{ minWidth: 32, minHeight: 32 }}
-                      />
+          mensajes.map((m) => {
+            const isMe = m.autor === userData?.id;
+            return (
+              <div
+                key={m._id}
+                className={`flex items-end gap-2.5 ${isMe ? "justify-end" : "justify-start"}`}
+              >
+                {!isMe && (
+                  <div className="w-7 h-7 rounded-full overflow-hidden shrink-0 border border-slate-200 dark:border-white/10">
+                    {m.img_perfil ? (
+                      <img src={m.img_perfil} alt={m.nombre} className="w-full h-full object-cover" />
                     ) : (
-                      <DefaultAvatar className="w-8 h-8 ml-2" />
-                    )
-                  ) : null}
-                </li>
-              );
-            })}
-            <div ref={bottomRef}></div>
-          </ul>
+                      <DefaultAvatar name={m.nombre || "Jugador"} className="w-7 h-7 text-[10px]" />
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className={`max-w-[75%] sm:max-w-md px-4 py-2.5 rounded-2xl text-xs space-y-1 shadow-sm ${
+                    isMe
+                      ? "bg-blue-600 text-white rounded-br-xs"
+                      : "bg-slate-100 dark:bg-[#1E2333] text-slate-900 dark:text-white rounded-bl-xs border border-slate-200 dark:border-white/5"
+                  }`}
+                >
+                  {!isMe && (
+                    <p className="text-[10px] font-bold text-blue-500 dark:text-blue-400">
+                      {m.nombre || "Usuario"}
+                    </p>
+                  )}
+                  <p className="leading-relaxed break-words">{m.texto}</p>
+                  <p
+                    className={`text-[9px] text-right font-mono ${
+                      isMe ? "text-blue-200" : "text-slate-400"
+                    }`}
+                  >
+                    {new Date(m.fecha).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+              </div>
+            );
+          })
         )}
+        <div ref={scrollRef} />
       </div>
-      {/* Input */}
-      <form
-        className="w-full flex items-center bg-white dark:bg-gray-900 p-4 border-t border-blue-100 dark:border-blue-900 shadow-lg"
-        onSubmit={sendMessage}
-        style={{ zIndex: 20 }}
-      >
+
+      {/* Input de Envío */}
+      <form onSubmit={handleEnviar} className="p-3 border-t border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#161A26] flex items-center gap-2">
         <input
-          className="flex-1 border border-blue-200 dark:border-blue-700 rounded-full px-4 py-2 mr-2 focus:outline-none focus:ring-2 focus:ring-blue-400 dark:focus:ring-blue-700 bg-blue-50 dark:bg-gray-800 text-gray-700 dark:text-gray-100 transition"
-          value={input}
-          onChange={(e) => setInput(e.target.value.slice(0, 150))}
+          type="text"
+          value={nuevoTexto}
+          onChange={(e) => setNuevoTexto(e.target.value)}
           placeholder="Escribe un mensaje..."
-          autoComplete="off"
-          maxLength={150}
+          className="flex-1 px-4 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-[#12151E] text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
         />
         <button
           type="submit"
-          className="bg-gradient-to-r from-blue-600 to-blue-500 dark:from-blue-800 dark:to-blue-700 text-white px-6 py-2 rounded-full font-semibold shadow hover:from-blue-700 hover:to-blue-600 dark:hover:from-blue-900 dark:hover:to-blue-800 transition"
+          disabled={!nuevoTexto.trim()}
+          className="p-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white transition-colors"
+          title="Enviar"
         >
-          Enviar
+          <Send className="w-4 h-4" />
         </button>
       </form>
     </div>
   );
 };
+
+export default ChatView;
