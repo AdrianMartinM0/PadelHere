@@ -1,3 +1,5 @@
+import { reservasService } from "../../supabase/reservas.service";
+
 import { useEffect, useState, useContext } from "react";
 import { FlagTriangleRight, CalendarDays, Clock, Phone, User2 } from "lucide-react";
 import { AuthContext } from "../../context/AuthContext";
@@ -90,7 +92,7 @@ const ReservasClub = () => {
     useEffect(() => {
         if (!clubData?.id) return;
         setLoading(true);
-        apiClient.request<Reserva[]>(`/reserva/pendientes/${clubData.id}`)
+        reservasService.getUpcomingReservasByClub(clubData.id)
             .then(resData => {
                 // Ordenar de la más cercana a la más lejana
                 const sorted = [...(resData || [])].sort((a, b) => {
