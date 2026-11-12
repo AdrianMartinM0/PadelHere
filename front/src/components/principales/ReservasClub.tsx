@@ -3,11 +3,9 @@ import { reservasService } from "../../supabase/reservas.service";
 import { useEffect, useState, useContext } from "react";
 import { FlagTriangleRight, CalendarDays, Clock, Phone, User2 } from "lucide-react";
 import { AuthContext } from "../../context/AuthContext";
-import { apiClient } from "../../api/apiClient";
 
 // Helpers
 function toTimeStr(num: number) {
-    // Convierte minutos a HH:MM
     const h = Math.floor(num / 60);
     const m = num % 60;
     return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
@@ -50,7 +48,6 @@ const PulseReservaCard = () => (
     </div>
 );
 
-// Card adaptada sin club/dirección
 const ReservaCard = ({ r }: { r: Reserva }) => (
     <div
         className="border border-blue-600 dark:border-blue-900 bg-blue-50 dark:bg-blue-950 rounded-2xl px-9 py-8 mb-3 max-w-4xl min-w-[320px] w-[95vw] shadow-xl mx-auto font-sans transition-shadow"
@@ -84,7 +81,7 @@ const ReservaCard = ({ r }: { r: Reserva }) => (
     </div>
 );
 
-const ReservasClub = () => {
+export const ReservasClub = () => {
     const { clubData } = useContext(AuthContext)!;
     const [reservas, setReservas] = useState<Reserva[] | null>(null);
     const [loading, setLoading] = useState(true);
@@ -93,9 +90,18 @@ const ReservasClub = () => {
         if (!clubData?.id) return;
         setLoading(true);
         reservasService.getUpcomingReservasByClub(clubData.id)
-            .then(resData => {
-                // Ordenar de la más cercana a la más lejana
-                const sorted = [...(resData || [])].sort((a, b) => {
+            .then((resData: any) => {
+                const mapped: Reserva[] = (resData || []).map((item: any) => ({
+                    _id: item._id || item.id,
+                    day: item.day || item.fecha || "",
+                    from: item.from ?? item.hora_inicio ?? 0,
+                    to: item.to ?? item.hora_fin ?? 0,
+                    name: item.name || item.nombre || "Usuario",
+                    phone: item.phone || item.telefono || "",
+                    pista: item.pista || item.pista_nombre || "1"
+                }));
+
+                const sorted = mapped.sort((a, b) => {
                     if (a.day !== b.day) return a.day.localeCompare(b.day);
                     return a.from - b.from;
                 });
@@ -105,9 +111,7 @@ const ReservasClub = () => {
     }, [clubData?.id]);
 
     if (loading) {
-        return (
-            <PulseReservaCard />
-        );
+        return <PulseReservaCard />;
     }
 
     if (!reservas || reservas.length === 0) {
@@ -119,21 +123,10 @@ const ReservasClub = () => {
     }
 
     return (
-        <div className="flex flex-col items-center justify-start gap-4 min-h-screen w-full pb-10">
-            <div className="w-full mt-8 mb-4 px-2">
-                <div className="bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-900 dark:to-blue-800 rounded-lg shadow-lg p-6 text-white w-full">
-                    <h1 className="text-2xl font-bold mb-2">Reservas</h1>
-                    <p className="text-blue-100 dark:text-blue-200">Aquí puedes ver las reservas pendientes que tiene tu club</p>
-                </div>
-            </div>
-
-            {
-                reservas.map(r => (
-                    <ReservaCard key={r._id} r={r} />
-                ))
-            }
-        </div >
+        <div className="py-6">
+            {reservas.map((r) => (
+                <ReservaCard key={r._id} r={r} />
+            ))}
+        </div>
     );
 };
-
-export default ReservasClub;

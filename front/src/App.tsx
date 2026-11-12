@@ -19,7 +19,7 @@ import ClubView from "./components/principales/ClubView"
 import Reservas from "./components/principales/Reservas"
 import UsuView from "./components/principales/UsuView"
 import MisPartidos from "./components/principales/MisPartidos"
-import ReservasClub from "./components/principales/ReservasClub"
+import { ReservasClub } from "./components/principales/ReservasClub"
 import { ChatPanel } from "./components/principales/ChatPanel"
 
 function App() {

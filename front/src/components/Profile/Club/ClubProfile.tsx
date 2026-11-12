@@ -85,7 +85,7 @@ export default function ClubProfile() {
 
       if (error) throw error;
 
-      setClubData((prev) => (prev ? { ...prev, ...updatePayload } : null));
+      setClubData((prev: any) => (prev ? { ...prev, ...updatePayload } : null));
       await refreshUserData();
       setIsEditModalOpen(false);
     } catch (err: any) {
@@ -119,7 +119,7 @@ export default function ClubProfile() {
           .update({ img_perfil: publicUrl })
           .eq("id", clubData.id);
 
-        setClubData((prev) => (prev ? { ...prev, img_perfil: publicUrl } : null));
+        setClubData((prev: any) => (prev ? { ...prev, img_perfil: publicUrl } : null));
       } else {
         const reader = new FileReader();
         reader.onloadend = async () => {
@@ -128,7 +128,7 @@ export default function ClubProfile() {
             .from("clubs")
             .update({ img_perfil: base64 })
             .eq("id", clubData.id);
-          setClubData((prev) => (prev ? { ...prev, img_perfil: base64 } : null));
+          setClubData((prev: any) => (prev ? { ...prev, img_perfil: base64 } : null));
         };
         reader.readAsDataURL(file);
       }
