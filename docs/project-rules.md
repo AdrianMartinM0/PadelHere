@@ -10,6 +10,7 @@ Reglas aprobadas para mantener velocidad, seguridad, consistencia y bajo consumo
 ## 1. Flujo Git y Ramas
 - **`main` (Producción):** Web desplegada. Solo recibe cambios mediante **PR de promote** desde `develop`. Prohibido hacer commits directos.
 - **`develop` (Integración / Staging):** Rama base de desarrollo. Toda historia se trabaja en una rama temporal (`feat/...`, `fix/...`, `chore/...`) desde `develop`, entra por **PR a `develop`** y se borra tras el merge.
+- **Auto-merge obligatorio:** Toda PR hacia `develop` se crea con **auto-merge activado** (`gh pr merge --auto --merge`) para que se integre automáticamente en cuanto el check requerido (`Frontend (Lint, Tests & Build)`) pase en verde.
 
 ## 2. Entorno Supabase y Staging Local
 - **Sin 3.er proyecto en Supabase:** Se mantienen los 2 proyectos gratuitos existentes (`prod` y referencia).
