@@ -12,7 +12,7 @@ export default function GraficaHistoryLevel({ level, history }: GraficaHistoryLe
 
   // Normalizar puntos de historia: si vienen en formato > 10 (ej. 3000), se adaptan a escala 1.0 - 7.0
   const normalizedData = useMemo(() => {
-    let raw = history && history.length > 0 ? history : [currentLevel];
+    const raw = history && history.length > 0 ? history : [currentLevel];
 
     const points = raw.map((val) => {
       let num = Number(val);
