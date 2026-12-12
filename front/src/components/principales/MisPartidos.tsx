@@ -4,6 +4,7 @@ import { MapPin, Calendar, Clock, X, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { AuthContext } from "../../context/AuthContext";
 import { apiClient } from "../../api/apiClient";
+import { PartidoRecord } from "../../supabase/partidos.service";
 
 // ----------- MODAL COMPONENTS ----------------
 
@@ -36,10 +37,14 @@ const ProponerResultadoModal = ({
   show,
   onClose,
   onSubmit,
+  externalError,
+  disableSubmit,
 }: {
   show: boolean;
   onClose: () => void;
   onSubmit: (resultado: string) => void;
+  externalError?: string | null;
+  disableSubmit?: boolean;
 }) => {
   // --- INICIALIZACIÓN DE CAMPOS ---
   const [set1p1, setSet1p1] = useState("");
@@ -219,6 +224,7 @@ const ProponerResultadoModal = ({
         )}
       </div>
       {error && <div className="text-red-500 dark:text-red-400 mt-2">{error}</div>}
+      {!error && externalError && <div className="text-red-500 dark:text-red-400 mt-2">{externalError}</div>}
       <div className="flex justify-end gap-2 mt-6">
         <button
           className="px-4 py-2 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -227,8 +233,9 @@ const ProponerResultadoModal = ({
           Cancelar
         </button>
         <button
-          className={`px-4 py-2 rounded bg-blue-600 dark:bg-blue-800 text-white font-semibold hover:bg-blue-700 dark:hover:bg-blue-700 transition`}
+          className={`px-4 py-2 rounded bg-blue-600 dark:bg-blue-800 text-white font-semibold hover:bg-blue-700 dark:hover:bg-blue-700 transition ${disableSubmit ? "opacity-50 cursor-not-allowed" : ""}`}
           onClick={handleSubmit}
+          disabled={disableSubmit}
         >
           Proponer
         </button>
@@ -293,37 +300,13 @@ const Modal = ({
 // ... tipos y helpers igual que antes
 
 type UserProfile = {
-  _id: string;
+  id: string;
   name: string;
   img_perfil?: string;
+  avatar_url?: string;
 };
 
-type PartidoResultado = {
-  estado: "pendiente_confirmacion" | "confirmado" | "rechazado";
-  propuesto_por: string;
-  resultado: string;
-  confirmado_por?: string;
-  confirmado?: boolean;
-  rechazado_por?: string;
-  fecha_propuesta?: string;
-  fecha_confirmacion?: string;
-  fecha_rechazo?: string;
-};
-
-type Partido = {
-  _id: string;
-  localizacion: string;
-  fecha: string;
-  hora: string;
-  created_by: string;
-  pareja1_jugador1?: string;
-  pareja1_jugador2?: string;
-  pareja2_jugador1?: string;
-  pareja2_jugador2?: string;
-  resultado?: PartidoResultado;
-  created_at: string;
-  updated_at: string;
-};
+type Partido = PartidoRecord;
 
 const formatDateMadrid = (dateString: string) => {
   if (!dateString) return "";
@@ -396,6 +379,7 @@ const MisPartidos = () => {
     type?: "proponer" | "confirmar" | "rechazar" | null;
     partidoId?: string;
     resultadoActual?: string;
+    error?: string | null;
   }>({ show: false });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -430,8 +414,8 @@ const MisPartidos = () => {
         ).then((results) => {
           const newCache: Record<string, UserProfile> = {};
           results.forEach((res) => {
-            if (res) {
-              newCache[res._id] = res;
+            if (res && res.id) {
+              newCache[res.id] = res;
             }
           });
           setUserCache((prev) => ({ ...prev, ...newCache }));
@@ -520,12 +504,15 @@ const MisPartidos = () => {
       show: true,
       type: "proponer",
       partidoId,
+      error: null,
     });
   };
 
   const handleProponerResultadoSubmit = async (resultado: string) => {
+    if (isSubmitting) return;
     const partidoId = modal.partidoId;
     if (!partidoId) return;
+    setIsSubmitting(true);
     try {
       await apiClient.request(
         `/partido/${partidoId}/proponer-resultado?propuesto_por=${userData?.id}`,
@@ -535,9 +522,12 @@ const MisPartidos = () => {
         }
       );
       setModal({ show: false });
-      setTimeout(fetchPartidosUsuario, 700);
-    } catch {
-      setModal({ show: false });
+      fetchPartidosUsuario();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Error al proponer el resultado.";
+      setModal((prev) => ({ ...prev, error: message }));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -547,6 +537,7 @@ const MisPartidos = () => {
       type: "confirmar",
       partidoId,
       resultadoActual: resultado,
+      error: null,
     });
   };
 
@@ -556,14 +547,15 @@ const MisPartidos = () => {
       type: "rechazar",
       partidoId,
       resultadoActual: resultado,
+      error: null,
     });
   };
 
   const submitConfirmarResultado = async () => {
     if (isSubmitting) return; // Previene doble click
-    setIsSubmitting(true);
     const partidoId = modal.partidoId;
     if (!partidoId) return;
+    setIsSubmitting(true);
     try {
       await apiClient.request(
         `/partido/${partidoId}/confirmar-resultado?user_id=${userData?.id}`,
@@ -572,17 +564,20 @@ const MisPartidos = () => {
         }
       );
       setModal({ show: false });
-      setTimeout(fetchPartidosUsuario, 700);
-    } catch {
-      setModal({ show: false });
+      fetchPartidosUsuario();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Error al confirmar el resultado.";
+      setModal((prev) => ({ ...prev, error: message }));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const submitRechazarResultado = async () => {
+    if (isSubmitting) return;
     const partidoId = modal.partidoId;
     if (!partidoId) return;
+    setIsSubmitting(true);
     try {
       await apiClient.request(
         `/partido/${partidoId}/rechazar-resultado?user_id=${userData?.id}`,
@@ -591,9 +586,12 @@ const MisPartidos = () => {
         }
       );
       setModal({ show: false });
-      setTimeout(fetchPartidosUsuario, 700);
-    } catch {
-      setModal({ show: false });
+      fetchPartidosUsuario();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Error al rechazar el resultado.";
+      setModal((prev) => ({ ...prev, error: message }));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -703,26 +701,26 @@ const MisPartidos = () => {
     if (isPast && isPartidoCompleto(partido)) {
       const puedeProponerResultado =
         (
-          !partido.resultado ||
-          (partido.resultado && partido.resultado.estado === "rechazado")
+          !partido.resultado_estado ||
+          partido.resultado_estado === "rechazado"
         ) &&
         [partido.pareja1_jugador1, partido.pareja1_jugador2, partido.pareja2_jugador1, partido.pareja2_jugador2].includes(userData?.id);
       const puedeConfirmarORechazar =
-        partido.resultado &&
-        partido.resultado.estado === "pendiente_confirmacion" &&
-        userData?.id &&
+        partido.resultado_estado === "pendiente_confirmacion" &&
+        Boolean(partido.resultado_propuesto_por) &&
+        Boolean(userData?.id) &&
         (
-          (esDePareja1(partido.resultado.propuesto_por, partido) && esDePareja2(userData.id, partido)) ||
-          (esDePareja2(partido.resultado.propuesto_por, partido) && esDePareja1(userData.id, partido))
+          (esDePareja1(partido.resultado_propuesto_por!, partido) && esDePareja2(userData!.id, partido)) ||
+          (esDePareja2(partido.resultado_propuesto_por!, partido) && esDePareja1(userData!.id, partido))
         );
 
-      const resultadoConfirmado = partido.resultado && partido.resultado.estado === "confirmado";
+      const resultadoConfirmado = partido.resultado_estado === "confirmado";
 
       if (puedeProponerResultado) {
         accionesResultado = (
           <button
             className="mt-3 px-3 py-1 rounded bg-blue-600 text-white font-semibold hover:bg-blue-700"
-            onClick={() => handleProponerResultado(partido._id)}
+            onClick={() => handleProponerResultado(partido.id)}
           >
             Proponer resultado
           </button>
@@ -731,18 +729,18 @@ const MisPartidos = () => {
         accionesResultado = (
           <div className="flex flex-col gap-2 mt-3">
             <div className="font-semibold text-blue-600">
-              Resultado propuesto: {partido.resultado?.resultado}
+              Resultado propuesto: {partido.resultado_texto}
             </div>
             <div className="flex gap-2">
               <button
                 className="px-3 py-1 rounded bg-green-600 text-white font-semibold hover:bg-green-700"
-                onClick={() => handleConfirmarResultado(partido._id, partido.resultado?.resultado || "")}
+                onClick={() => handleConfirmarResultado(partido.id, partido.resultado_texto || "")}
               >
                 Confirmar
               </button>
               <button
                 className="px-3 py-1 rounded bg-red-600 text-white font-semibold hover:bg-red-700"
-                onClick={() => handleRechazarResultado(partido._id, partido.resultado?.resultado || "")}
+                onClick={() => handleRechazarResultado(partido.id, partido.resultado_texto || "")}
               >
                 Rechazar
               </button>
@@ -752,17 +750,17 @@ const MisPartidos = () => {
       } else if (resultadoConfirmado) {
         accionesResultado = (
           <div className="mt-3 font-bold text-blue-800">
-            Resultado confirmado: {partido.resultado?.resultado}
+            Resultado confirmado: {partido.resultado_texto}
           </div>
         );
-      } else if (partido.resultado && partido.resultado.estado === "pendiente_confirmacion") {
+      } else if (partido.resultado_estado === "pendiente_confirmacion") {
         accionesResultado = (
           <div className="mt-3 text-blue-700 font-semibold">
-            Resultado propuesto: {partido.resultado?.resultado}<br />
+            Resultado propuesto: {partido.resultado_texto}<br />
             Pendiente de confirmación por la pareja rival.
           </div>
         );
-      } else if (partido.resultado && partido.resultado.estado === "rechazado") {
+      } else if (partido.resultado_estado === "rechazado") {
         accionesResultado = (
           <div className="mt-3 text-red-600 font-semibold">
             El resultado fue rechazado. Debe proponerse uno nuevo.
@@ -772,9 +770,9 @@ const MisPartidos = () => {
     }
 
     // Lógica victoria/derrota para highlight
-    const resultadoConfirmado = partido.resultado && partido.resultado.estado === "confirmado";
+    const resultadoConfirmado = partido.resultado_estado === "confirmado";
     const parejaGanadora = resultadoConfirmado
-      ? getWinnerPareja(partido.resultado!.resultado)
+      ? getWinnerPareja(partido.resultado_texto || "")
       : null;
     function getHighlightFor(userId: string | null | undefined) {
       if (!resultadoConfirmado || !userId) return null;
@@ -785,20 +783,20 @@ const MisPartidos = () => {
 
     return (
   <div
-    key={partido._id}
+    key={partido.id}
     className="bg-white dark:bg-gray-900 rounded-lg shadow-md mb-6 flex flex-row items-center w-full min-h-[164px] border border-blue-600 dark:border-blue-900 py-4 px-2"
   >
     <div className="flex flex-col justify-center items-center gap-5 w-20">
       <PlayerCircle
         userId={partido.pareja1_jugador1 ?? null}
-        partidoId={partido._id}
+        partidoId={partido.id}
         slot="pareja1_jugador1"
         isPast={isPast}
         highlight={isPast ? getHighlightFor(partido.pareja1_jugador1) : undefined}
       />
       <PlayerCircle
         userId={partido.pareja1_jugador2 ?? null}
-        partidoId={partido._id}
+        partidoId={partido.id}
         slot="pareja1_jugador2"
         isPast={isPast}
         highlight={isPast ? getHighlightFor(partido.pareja1_jugador2) : undefined}
@@ -818,22 +816,22 @@ const MisPartidos = () => {
         </span>
       </div>
       <div className="flex flex-wrap gap-2 text-xs text-gray-500 dark:text-gray-400 justify-center">
-        <span>Creado el {formatDateMadrid(partido.created_at)}</span>
-        <span>Actualizado el {formatDateMadrid(partido.updated_at)}</span>
+        <span>Creado el {formatDateMadrid(partido.created_at || "")}</span>
+        <span>Actualizado el {formatDateMadrid(partido.updated_at || "")}</span>
       </div>
       {accionesResultado}
     </div>
     <div className="flex flex-col justify-center items-center gap-5 w-20">
       <PlayerCircle
         userId={partido.pareja2_jugador1 ?? null}
-        partidoId={partido._id}
+        partidoId={partido.id}
         slot="pareja2_jugador1"
         isPast={isPast}
         highlight={isPast ? getHighlightFor(partido.pareja2_jugador1) : undefined}
       />
       <PlayerCircle
         userId={partido.pareja2_jugador2 ?? null}
-        partidoId={partido._id}
+        partidoId={partido.id}
         slot="pareja2_jugador2"
         isPast={isPast}
         highlight={isPast ? getHighlightFor(partido.pareja2_jugador2) : undefined}
@@ -947,6 +945,8 @@ const MisPartidos = () => {
       show={modal.show && modal.type === "proponer"}
       onClose={() => setModal({ show: false })}
       onSubmit={handleProponerResultadoSubmit}
+      externalError={modal.error}
+      disableSubmit={isSubmitting}
     />
 
     <Modal
@@ -955,6 +955,7 @@ const MisPartidos = () => {
       onClose={() => setModal({ show: false })}
       onSubmit={submitConfirmarResultado}
       submitLabel="Confirmar"
+      disableSubmit={isSubmitting}
     >
       <div className="mb-2">
         ¿Quieres confirmar el siguiente resultado?<br />
@@ -962,6 +963,7 @@ const MisPartidos = () => {
           {modal.resultadoActual}
         </span>
       </div>
+      {modal.error && <div className="text-red-500 dark:text-red-400 mt-2">{modal.error}</div>}
     </Modal>
     <Modal
       show={modal.show && modal.type === "rechazar"}
@@ -969,6 +971,7 @@ const MisPartidos = () => {
       onClose={() => setModal({ show: false })}
       onSubmit={submitRechazarResultado}
       submitLabel="Rechazar"
+      disableSubmit={isSubmitting}
     >
       <div className="mb-2">
         ¿Seguro que quieres rechazar el siguiente resultado?<br />
@@ -976,6 +979,7 @@ const MisPartidos = () => {
           {modal.resultadoActual}
         </span>
       </div>
+      {modal.error && <div className="text-red-500 dark:text-red-400 mt-2">{modal.error}</div>}
     </Modal>
     <Modal
       show={modal.show && !modal.type}
