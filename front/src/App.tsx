@@ -22,6 +22,7 @@ import MisPartidos from "./components/principales/MisPartidos"
 import { ReservasClub } from "./components/principales/ReservasClub"
 import { ChatPanel } from "./components/principales/ChatPanel"
 import { Torneos } from "./components/principales/Torneos"
+import { ReservasRecurrentes } from "./components/principales/ReservasRecurrentes"
 
 function App() {
   const { isLoggedIn, userType, userData } = useContext(AuthContext)!;
@@ -57,6 +58,7 @@ function App() {
                   <Route path="usuario/:usu_id" element={<UsuView />} />
                   <Route path="chats/:chat_id?" element={<ChatPanel />} />
                   <Route path="torneos/" element={<Torneos />} />
+                  <Route path="reservas-recurrentes/" element={<ReservasRecurrentes />} />
                   
                   {/* Rutas exclusivas de Jugador */}
                   {!isClub && <Route path="jugar/" element={<Jugar />} />}
