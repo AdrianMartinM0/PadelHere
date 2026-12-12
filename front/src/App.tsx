@@ -23,6 +23,7 @@ import { ReservasClub } from "./components/principales/ReservasClub"
 import { ChatPanel } from "./components/principales/ChatPanel"
 import { Torneos } from "./components/principales/Torneos"
 import { ReservasRecurrentes } from "./components/principales/ReservasRecurrentes"
+import { EstadisticasClub } from "./components/principales/EstadisticasClub"
 
 function App() {
   const { isLoggedIn, userType, userData } = useContext(AuthContext)!;
@@ -71,6 +72,7 @@ function App() {
                     <>
                       <Route path="profile" element={<ClubProfile />} />
                       <Route path="club-reservas/" element={<ReservasClub />} />
+                      <Route path="estadisticas/" element={<EstadisticasClub />} />
                     </>
                   )}
                 </Route>
