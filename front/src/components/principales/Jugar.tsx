@@ -54,7 +54,7 @@ export default function Jugar() {
       ]);
       setPartidos((partidosData as Partido[]) || []);
       setClubs(clubsData || []);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error al cargar partidos:", err);
     } finally {
       setLoading(false);
@@ -89,8 +89,8 @@ export default function Jugar() {
       setShowModal(false);
       setForm({ localizacion: "", club_id: "", fecha: "", hora: "" });
       await loadData();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Error al organizar el partido.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Error al organizar el partido.");
     } finally {
       setSubmitting(false);
     }
@@ -98,27 +98,37 @@ export default function Jugar() {
 
   const handleJoin = async (partidoId: string, slot: SlotName) => {
     if (!userData?.id) return;
+    setErrorMsg(null);
     try {
       await partidosService.joinSlot(partidoId, slot);
       await loadData();
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error al unirse:", err);
+      setErrorMsg(err instanceof Error ? err.message : "Error al unirse al hueco.");
     }
   };
 
   const handleLeave = async (partidoId: string, slot: SlotName) => {
     if (!userData?.id) return;
+    setErrorMsg(null);
     try {
       await partidosService.leaveSlot(partidoId, slot);
       await loadData();
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error al salir:", err);
+      setErrorMsg(err instanceof Error ? err.message : "Error al salir del hueco.");
     }
   };
 
   const renderSlot = (partido: Partido, slotKey: SlotName, player?: SlotPlayer | null, label: string = "") => {
     const isCurrentUser = player?.id === userData?.id;
     const isOccupied = !!player;
+    const userInPartido = [
+      partido.p1_j1?.id,
+      partido.p1_j2?.id,
+      partido.p2_j1?.id,
+      partido.p2_j2?.id
+    ].includes(userData?.id);
 
     return (
       <div className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-[#161A26]">
@@ -163,7 +173,7 @@ export default function Jugar() {
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 transition-colors"
             >
               <UserPlus className="w-3 h-3" />
-              Unirse
+              {userInPartido ? "Cambiar aquí" : "Unirse"}
             </button>
           )}
         </div>
@@ -197,6 +207,15 @@ export default function Jugar() {
           </button>
         )}
       </div>
+
+      {errorMsg && !showModal && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/40 text-sm text-rose-700 dark:text-rose-300"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {/* LISTADO O ESTADO VACÍO */}
       {loading ? (
