@@ -24,6 +24,7 @@ import { ChatPanel } from "./components/principales/ChatPanel"
 import { Torneos } from "./components/principales/Torneos"
 import { ReservasRecurrentes } from "./components/principales/ReservasRecurrentes"
 import { EstadisticasClub } from "./components/principales/EstadisticasClub"
+import { RoleGuard } from "./components/auth/RoleGuard"
 
 function App() {
   const { isLoggedIn, userType, userData } = useContext(AuthContext)!;
@@ -50,32 +51,31 @@ function App() {
                 </Route>
               </Route>
 
-              <Route path="app/" element={<Outlet />}>
-                <Route path="quiz/" element={<QuizLevel />} />
-                <Route element={<Outlet />}>
-                  <Route index element={isClub ? <Navigate to="profile" /> : <Navigate to="jugar" />} />
+              <Route path="app/" element={<RoleGuard allowedRoles={["player", "club_admin", "superadmin"]} />}>
+                <Route index element={isClub ? <Navigate to="profile" replace /> : <Navigate to="jugar" replace />} />
+
+                {/* Rutas exclusivas de Jugador */}
+                <Route element={<RoleGuard allowedRoles={["player"]} />}>
+                  <Route path="jugar/" element={<Jugar />} />
                   <Route path="clubs/" element={<Clubs />} />
                   <Route path="club/:club_id" element={<ClubView />} />
-                  <Route path="usuario/:usu_id" element={<UsuView />} />
-                  <Route path="chats/:chat_id?" element={<ChatPanel />} />
-                  <Route path="torneos/" element={<Torneos />} />
-                  <Route path="reservas-recurrentes/" element={<ReservasRecurrentes />} />
-                  
-                  {/* Rutas exclusivas de Jugador */}
-                  {!isClub && <Route path="jugar/" element={<Jugar />} />}
-                  {!isClub && <Route path="reservas/" element={<Reservas />} />}
-                  {!isClub && <Route path="mis-partidos/" element={<MisPartidos />} />}
-                  {!isClub && <Route path="profile" element={<Porfile />} />}
-
-                  {/* Rutas exclusivas de Club */}
-                  {isClub && (
-                    <>
-                      <Route path="profile" element={<ClubProfile />} />
-                      <Route path="club-reservas/" element={<ReservasClub />} />
-                      <Route path="estadisticas/" element={<EstadisticasClub />} />
-                    </>
-                  )}
+                  <Route path="reservas/" element={<Reservas />} />
+                  <Route path="mis-partidos/" element={<MisPartidos />} />
+                  <Route path="quiz/" element={<QuizLevel />} />
                 </Route>
+
+                {/* Rutas exclusivas de Club */}
+                <Route element={<RoleGuard allowedRoles={["club_admin", "superadmin"]} />}>
+                  <Route path="club-reservas/" element={<ReservasClub />} />
+                  <Route path="estadisticas/" element={<EstadisticasClub />} />
+                </Route>
+
+                {/* Rutas compartidas autenticadas */}
+                <Route path="profile" element={isClub ? <ClubProfile /> : <Porfile />} />
+                <Route path="usuario/:usu_id" element={<UsuView />} />
+                <Route path="chats/:chat_id?" element={<ChatPanel />} />
+                <Route path="torneos/" element={<Torneos />} />
+                <Route path="reservas-recurrentes/" element={<ReservasRecurrentes />} />
               </Route>
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

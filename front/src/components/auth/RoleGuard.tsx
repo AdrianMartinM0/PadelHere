@@ -59,14 +59,9 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({
       return <>{fallback}</>;
     }
 
-    return (
-      <div className="mx-auto my-12 max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center shadow-sm">
-        <h2 className="text-lg font-semibold text-red-800">Acceso denegado</h2>
-        <p className="mt-2 text-sm text-red-700">
-          No tienes permisos suficientes para acceder a esta sección.
-        </p>
-      </div>
-    );
+    const defaultRedirect =
+      effectiveRole === "club_admin" ? "/app/profile" : "/app/jugar";
+    return <Navigate to={defaultRedirect} replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;

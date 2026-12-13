@@ -53,6 +53,8 @@ function renderWithAuthAndRouter(
         <Routes>
           <Route path="/sesion/login" element={<div>Pantalla Login</div>} />
           <Route path="/custom-login" element={<div>Login Personalizado</div>} />
+          <Route path="/app/jugar" element={<div>Home Jugador</div>} />
+          <Route path="/app/profile" element={<div>Home Club</div>} />
           <Route path="/protegida" element={ui} />
         </Routes>
       </MemoryRouter>
@@ -107,7 +109,7 @@ describe("RoleGuard", () => {
     expect(screen.getByText("Panel Club")).toBeTruthy();
   });
 
-  it("permite acceso a superadmin y bloquea a player con tarjeta de acceso denegado", () => {
+  it("permite acceso a superadmin y redirige automáticamente por rol cuando no hay fallback", () => {
     renderWithAuthAndRouter(
       <RoleGuard allowedRoles={["superadmin"]}>
         <div>Panel Superadmin</div>
@@ -124,7 +126,19 @@ describe("RoleGuard", () => {
       { isLoggedIn: true, userType: "user", userData: { id: "u-2", role: "player" } }
     );
 
-    expect(screen.getByText("Acceso denegado")).toBeTruthy();
+    expect(screen.getByText("Home Jugador")).toBeTruthy();
     expect(screen.queryByText("Solo Admin")).toBeNull();
+  });
+
+  it("redirige a club_admin a /app/profile cuando entra a ruta no permitida sin fallback", () => {
+    renderWithAuthAndRouter(
+      <RoleGuard allowedRoles={["player"]}>
+        <div>Solo Jugador</div>
+      </RoleGuard>,
+      { isLoggedIn: true, userType: "club", userData: { id: "c-2", role: "club_admin" } }
+    );
+
+    expect(screen.getByText("Home Club")).toBeTruthy();
+    expect(screen.queryByText("Solo Jugador")).toBeNull();
   });
 });
