@@ -313,7 +313,9 @@ const formatDateMadrid = (dateString: string) => {
 
 const getPartidoDate = (partido: Partido) => {
   if (!partido.fecha || !partido.hora) return new Date(0);
-  return new Date(`${partido.fecha}T${partido.hora}:00`);
+  const match = partido.hora.match(/^\d{2}:\d{2}/);
+  const horaNormalizada = match ? `${match[0]}:00` : partido.hora;
+  return new Date(`${partido.fecha}T${horaNormalizada}`);
 };
 
 const isPartidoPasado = (partido: Partido) => {
@@ -366,6 +368,7 @@ const MisPartidos = () => {
   const { userData } = useContext(AuthContext)!;
   const [partidos, setPartidos] = useState<Partido[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [userCache, setUserCache] = useState<Record<string, UserProfile>>({});
   const [view, setView] = useState<"pendientes" | "pasados">("pendientes");
   const navigate = useNavigate();
@@ -384,6 +387,7 @@ const MisPartidos = () => {
   const fetchPartidosUsuario = async () => {
     if (!userData?.id) return;
     setLoading(true);
+    setFetchError(null);
     try {
       const data = await partidosService.getMisPartidos(userData.id);
       const sortedData = [...data].sort((a, b) => getPartidoDate(a).getTime() - getPartidoDate(b).getTime());
@@ -403,8 +407,9 @@ const MisPartidos = () => {
         });
       });
       setUserCache((prev) => ({ ...prev, ...newCache }));
-    } catch {
+    } catch (err) {
       setPartidos([]);
+      setFetchError(err instanceof Error ? err.message : "No se pudieron cargar tus partidos.");
     }
     setLoading(false);
   };
@@ -637,6 +642,13 @@ const MisPartidos = () => {
 
   const PartidoCard = (partido: Partido, isPast = false) => {
     let accionesResultado: React.ReactNode = null;
+    if (isPast && !isPartidoCompleto(partido)) {
+      accionesResultado = (
+        <span className="inline-block px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200 mt-2">
+          Incompleto
+        </span>
+      );
+    }
     if (isPast && isPartidoCompleto(partido)) {
       const puedeProponerResultado =
         (
@@ -801,7 +813,7 @@ const MisPartidos = () => {
 
   const partidosPendientes = partidos.filter(isPartidoFuturo);
   const partidosPasados = partidos
-    .filter((p) => isPartidoPasado(p) && isPartidoCompleto(p))
+    .filter(isPartidoPasado)
     .sort((a, b) => getPartidoDate(b).getTime() - getPartidoDate(a).getTime());
 
   return (
@@ -839,6 +851,14 @@ const MisPartidos = () => {
       </div>
 
       <div className="w-full bg-[#fff6] dark:bg-[#111a] rounded-lg shadow-md p-6">
+        {fetchError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+          >
+            {fetchError}
+          </div>
+        )}
         {view === "pendientes" ? (
           <>
             <h2 className="text-2xl font-bold mb-4 text-center text-gray-900 dark:text-gray-100">
@@ -870,7 +890,7 @@ const MisPartidos = () => {
               </>
             ) : partidosPasados.length === 0 ? (
               <div className="text-center text-gray-400 dark:text-gray-500 py-8">
-                No tienes partidos pasados completos.
+                No tienes partidos pasados.
               </div>
             ) : (
               partidosPasados.map((partido) => PartidoCard(partido, true))

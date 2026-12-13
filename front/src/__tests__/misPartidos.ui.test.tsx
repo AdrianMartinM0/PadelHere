@@ -199,4 +199,76 @@ describe('MisPartidos UI', () => {
       expect(partidosService.confirmarResultado).toHaveBeenCalledWith('p-pasado-2');
     });
   });
+
+  it('soporta formato TIME de Postgres (HH:MM:SS) en partidos futuros y pasados', async () => {
+    const mockPartidos: PartidoRecord[] = [
+      {
+        id: 'p-futuro-hms',
+        localizacion: 'Club Futuro HMS',
+        fecha: '2099-12-31',
+        hora: '18:00:00',
+        created_by: 'user-1',
+        pareja1_jugador1: 'user-1',
+        p1_j1: { id: 'user-1', name: 'Jugador Uno', level: 3.5 },
+      },
+      {
+        id: 'p-pasado-hms',
+        localizacion: 'Club Pasado HMS',
+        fecha: '2020-01-10',
+        hora: '18:00:00',
+        created_by: 'user-1',
+        pareja1_jugador1: 'user-1',
+        p1_j1: { id: 'user-1', name: 'Jugador Uno', level: 3.5 },
+      },
+    ];
+
+    vi.mocked(partidosService.getMisPartidos).mockResolvedValue(mockPartidos);
+
+    renderWithAuth();
+
+    await waitFor(() => {
+      expect(screen.getByText('Club Futuro HMS')).toBeTruthy();
+    });
+    expect(screen.queryByText('Club Pasado HMS')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Partidos Pasados/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Club Pasado HMS')).toBeTruthy();
+    });
+  });
+
+  it('muestra partidos pasados incompletos con badge Incompleto y sin botón Proponer resultado', async () => {
+    const partidoPasadoIncompleto: PartidoRecord = {
+      id: 'p-pasado-incompleto',
+      localizacion: 'Club Incompleto',
+      fecha: '2020-01-10',
+      hora: '18:00:00',
+      created_by: 'user-1',
+      pareja1_jugador1: 'user-1',
+      p1_j1: { id: 'user-1', name: 'Jugador Uno', level: 3.5 },
+    };
+
+    vi.mocked(partidosService.getMisPartidos).mockResolvedValue([partidoPasadoIncompleto]);
+
+    renderWithAuth();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Partidos Pasados/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Club Incompleto')).toBeTruthy();
+    });
+    expect(screen.getByText('Incompleto')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Proponer resultado/i })).toBeNull();
+  });
+
+  it('muestra un mensaje de error visible si falla getMisPartidos', async () => {
+    vi.mocked(partidosService.getMisPartidos).mockRejectedValue(new Error('Error de conexión con Supabase'));
+
+    renderWithAuth();
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Error de conexión con Supabase');
+    });
+  });
 });
