@@ -13,7 +13,75 @@ export type ReservaItem = {
   hora_inicio: string; // HH:MM
   hora_fin: string;    // HH:MM
   estado: "confirmada" | "cancelada";
+  nombre_reserva_manual?: string | null;
+  telefono_reserva_manual?: string | null;
+  user_name?: string | null;
+  user_phone?: string | null;
 };
+
+export function formatHoraReserva(value: string | number | null | undefined): string {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.includes(":")) {
+      const [h, m] = trimmed.split(":");
+      const hours = Number(h);
+      const minutes = Number(m);
+      if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+        return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+      }
+    }
+    return "--:--";
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const totalMinutes = Math.max(0, Math.floor(value));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  }
+
+  return "--:--";
+}
+
+export function parseReservaDateTime(fecha: string, hora: string | number): Date {
+  const [yearStr, monthStr, dayStr] = fecha.split("-");
+  const formattedHora = formatHoraReserva(hora);
+  const [hourStr, minuteStr] = formattedHora === "--:--" ? ["00", "00"] : formattedHora.split(":");
+
+  const year = Number(yearStr);
+  const month = Number(monthStr) - 1;
+  const day = Number(dayStr);
+  const hours = Number(hourStr);
+  const minutes = Number(minuteStr);
+
+  return new Date(year, month, day, hours, minutes, 0, 0);
+}
+
+export function isReservaPasada(
+  reserva: Pick<ReservaItem, "fecha" | "hora_inicio" | "hora_fin">,
+  now: Date = new Date()
+): boolean {
+  const horaRef = reserva.hora_fin || reserva.hora_inicio;
+  const endDateTime = parseReservaDateTime(reserva.fecha, horaRef);
+  return endDateTime.getTime() <= now.getTime();
+}
+
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+export function canCancelReserva(
+  reserva: Pick<ReservaItem, "fecha" | "hora_inicio" | "hora_fin" | "estado">,
+  options?: { isClub?: boolean; now?: Date }
+): boolean {
+  if (reserva.estado !== "confirmada") return false;
+
+  const now = options?.now ?? new Date();
+  if (isReservaPasada(reserva, now)) return false;
+
+  if (options?.isClub === true) return true;
+
+  const startDateTime = parseReservaDateTime(reserva.fecha, reserva.hora_inicio);
+  return startDateTime.getTime() - now.getTime() > TWENTY_FOUR_HOURS_MS;
+}
 
 export const reservasService = {
   async getReservasByClubAndDate(clubId: string, fecha: string): Promise<ReservaItem[]> {
@@ -53,7 +121,7 @@ export const reservasService = {
       const currentMinutes = now.getMinutes().toString().padStart(2, "0");
       const currentTimeStr = `${currentHours}:${currentMinutes}`;
 
-      return (data as any[]).filter((r) => {
+      return (data as ReservaItem[]).filter((r) => {
         if (r.fecha > today) return true;
         // Si es hoy, mantener si hora_fin todavía no ha pasado
         const end = r.hora_fin || r.hora_inicio || "23:59";
@@ -104,15 +172,60 @@ export const reservasService = {
     return nuevaReserva;
   },
 
-  async cancelarReserva(reservaId: string): Promise<boolean> {
+  async getAllReservasByClub(clubId: string): Promise<ReservaItem[]> {
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
+        .from("reservas")
+        .select("*")
+        .eq("club_id", clubId)
+        .order("fecha", { ascending: true })
+        .order("hora_inicio", { ascending: true });
+
+      if (error || !data) return [];
+      return data as ReservaItem[];
+    } catch (e) {
+      console.error("Error al obtener todas las reservas del club:", e);
+      return [];
+    }
+  },
+
+  async cancelarReserva(
+    reservaId: string,
+    options?: { isClub?: boolean; now?: Date }
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const { data: reserva, error: fetchError } = await supabase
+        .from("reservas")
+        .select("id, fecha, hora_inicio, hora_fin, estado")
+        .eq("id", reservaId)
+        .single();
+
+      if (fetchError || !reserva || reserva.estado === "cancelada") {
+        return { ok: false, error: "La reserva no existe o ya está cancelada." };
+      }
+
+      const typedReserva = reserva as Pick<ReservaItem, "fecha" | "hora_inicio" | "hora_fin" | "estado">;
+      if (!canCancelReserva(typedReserva, options)) {
+        return {
+          ok: false,
+          error: isReservaPasada(typedReserva, options?.now)
+            ? "No se puede cancelar una reserva pasada."
+            : "Los jugadores solo pueden cancelar con más de 24 horas de antelación.",
+        };
+      }
+
+      const { error: updateError } = await supabase
         .from("reservas")
         .update({ estado: "cancelada" })
         .eq("id", reservaId);
-      return !error;
+
+      if (updateError) {
+        return { ok: false, error: updateError.message };
+      }
+
+      return { ok: true };
     } catch {
-      return false;
+      return { ok: false, error: "Error inesperado al cancelar la reserva." };
     }
   },
 
