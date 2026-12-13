@@ -1,12 +1,13 @@
 import React, { useContext, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { AuthContext } from "../../../context/AuthContext";
-import { supabase } from "../../../supabase/client";
+import { clubsService, type UpdateClubPayload } from "../../../supabase/clubs.service";
 import { MapPin, Phone, Mail, ExternalLink, Settings, Pencil, Check, X, Camera, ShieldAlert } from "lucide-react";
 import Pistas from "./Pistas";
 
 export default function ClubProfile() {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { email, clubData, setClubData, refreshUserData } = useContext(AuthContext)!;
+  const { email, clubData, setClubData, refreshUserData, loading } = useContext(AuthContext)!;
 
   // Modal de edición completa
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -53,7 +54,7 @@ export default function ClubProfile() {
       ciudad: clubData?.ciudad || "",
       direccion: clubData?.direccion || "",
       tel: clubData?.tel ? String(clubData.tel) : "",
-      desc: clubData?.desc || clubData?.desc_club || ""
+      desc: typeof clubData?.desc_club === "string" ? clubData.desc_club : typeof clubData?.desc === "string" ? clubData.desc : ""
     });
     setErrorMsg(null);
     setIsEditModalOpen(true);
@@ -67,30 +68,24 @@ export default function ClubProfile() {
 
     try {
       const numTel = formData.tel ? parseInt(formData.tel.replace(/\D/g, ""), 10) : null;
-      const updatePayload: Record<string, any> = {
+      const updatePayload: UpdateClubPayload = {
         name: formData.name.trim(),
         ciudad: formData.ciudad.trim(),
         direccion: formData.direccion.trim(),
         desc_club: formData.desc.trim(),
-        desc: formData.desc.trim()
       };
       if (numTel && !isNaN(numTel)) {
         updatePayload.tel = numTel;
       }
 
-      const { error } = await supabase
-        .from("clubs")
-        .update(updatePayload)
-        .eq("id", clubData.id);
+      const updatedClub = await clubsService.updateClubProfile(clubData.id, updatePayload);
 
-      if (error) throw error;
-
-      setClubData((prev: any) => (prev ? { ...prev, ...updatePayload } : null));
+      setClubData((prev) => (prev ? { ...prev, ...updatedClub } : null));
       await refreshUserData();
       setIsEditModalOpen(false);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error al actualizar club:", err);
-      setErrorMsg(err.message || "Error al guardar los cambios");
+      setErrorMsg(err instanceof Error ? err.message : "Error al guardar los cambios");
     } finally {
       setIsSaving(false);
     }
@@ -104,34 +99,8 @@ export default function ClubProfile() {
     setIsUploading(true);
 
     try {
-      const fileExt = file.name.split(".").pop();
-      const fileName = `club-${clubData.id}-${Date.now()}.${fileExt}`;
-      const filePath = `clubs/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(filePath, file, { upsert: true });
-
-      if (!uploadError) {
-        const { data: { publicUrl } } = supabase.storage.from("avatars").getPublicUrl(filePath);
-        await supabase
-          .from("clubs")
-          .update({ img_perfil: publicUrl })
-          .eq("id", clubData.id);
-
-        setClubData((prev: any) => (prev ? { ...prev, img_perfil: publicUrl } : null));
-      } else {
-        const reader = new FileReader();
-        reader.onloadend = async () => {
-          const base64 = reader.result as string;
-          await supabase
-            .from("clubs")
-            .update({ img_perfil: base64 })
-            .eq("id", clubData.id);
-          setClubData((prev: any) => (prev ? { ...prev, img_perfil: base64 } : null));
-        };
-        reader.readAsDataURL(file);
-      }
+      const avatarUrl = await clubsService.uploadClubAvatar(clubData.id, file);
+      setClubData((prev) => (prev ? { ...prev, img_perfil: avatarUrl } : null));
       await refreshUserData();
     } catch (err) {
       console.error("Error al subir la imagen:", err);
@@ -142,7 +111,7 @@ export default function ClubProfile() {
 
   const triggerFileInput = () => fileInputRef.current?.click();
 
-  if (!clubData) {
+  if (loading) {
     return (
       <main className="w-full max-w-5xl mx-auto space-y-6 animate-pulse">
         <div className="bg-white dark:bg-[#12151E] rounded-2xl p-6 sm:p-8 border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row items-center gap-6">
@@ -157,11 +126,37 @@ export default function ClubProfile() {
     );
   }
 
+  if (!clubData) {
+    return (
+      <main className="w-full max-w-5xl mx-auto py-12">
+        <div className="bg-white dark:bg-[#12151E] rounded-2xl p-8 border border-slate-200 dark:border-white/10 text-center space-y-4">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            No se encontró ficha de club asociada
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Tu cuenta no tiene un club vinculado todavía. Puedes enviar una solicitud de alta.
+          </p>
+          <Link
+            to="/sesion/solicitud-club"
+            className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
+          >
+            Solicitar alta de club
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   const profilePicture = getProfilePictureSrc();
   const clubInitial = (clubData.name?.[0] || "C").toUpperCase();
 
   return (
     <main className="w-full max-w-5xl mx-auto space-y-6">
+      {clubData.isPendingActivation && (
+        <div className="rounded-2xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200 font-medium">
+          Solicitud pendiente de activación: tu ficha de club aún no está activa en el sistema.
+        </div>
+      )}
       {/* TARJETA CABECERA PERFIL CLUB */}
       <section className="bg-white dark:bg-[#12151E] rounded-2xl p-6 sm:p-8 border border-slate-200 dark:border-white/10 shadow-sm transition-all">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
@@ -265,7 +260,7 @@ export default function ClubProfile() {
             <div className="pt-2">
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0D13]/60 border border-slate-200/60 dark:border-white/5">
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed italic">
-                  {clubData.desc || clubData.desc_club || "Sin descripción disponible. Pulsa en 'Editar perfil' para redactar los servicios e instalaciones."}
+                  {typeof clubData.desc === "string" ? clubData.desc : clubData.desc_club || "Sin descripción disponible. Pulsa en 'Editar perfil' para redactar los servicios e instalaciones."}
                 </p>
               </div>
             </div>
@@ -310,9 +305,11 @@ export default function ClubProfile() {
       )}
 
       {/* GESTIÓN DE PISTAS */}
-      <section className="bg-white dark:bg-[#12151E] rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-sm">
-        <Pistas clubId={clubData.id} />
-      </section>
+      {!clubData.isPendingActivation && (
+        <section className="bg-white dark:bg-[#12151E] rounded-2xl p-6 border border-slate-200 dark:border-white/10 shadow-sm">
+          <Pistas clubId={clubData.id} />
+        </section>
+      )}
 
       {/* MODAL DE EDICIÓN COMPLETA DEL CLUB */}
       {isEditModalOpen && (
@@ -505,8 +502,7 @@ export default function ClubProfile() {
               <button
                 onClick={async () => {
                   if (clubData?.id) {
-                    await supabase.from("clubs").delete().eq("id", clubData.id);
-                    await supabase.auth.signOut();
+                    await clubsService.deleteClubAccount(clubData.id);
                     window.location.href = "/sesion/login";
                   }
                 }}
