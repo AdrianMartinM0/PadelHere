@@ -2,6 +2,8 @@ import { supabase } from './client';
 
 export type SlotName = 'pareja1_jugador1' | 'pareja1_jugador2' | 'pareja2_jugador1' | 'pareja2_jugador2';
 
+const ALL_SLOTS: SlotName[] = ['pareja1_jugador1', 'pareja1_jugador2', 'pareja2_jugador1', 'pareja2_jugador2'];
+
 export type ResultadoEstado = 'pendiente_confirmacion' | 'confirmado' | 'rechazado';
 
 export interface PartidoRecord {
@@ -127,14 +129,30 @@ export const partidosService = {
   },
 
   async joinSlot(partidoId: string, slot: SlotName) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Usuario no autenticado');
+    const user = await getAuthenticatedUser();
+
+    const { data: current, error: fetchError } = await supabase
+      .from('partidos')
+      .select('id, pareja1_jugador1, pareja1_jugador2, pareja2_jugador1, pareja2_jugador2')
+      .eq('id', partidoId)
+      .single();
+
+    if (fetchError) throw fetchError;
+    if (current[slot] && current[slot] !== user.id) {
+      throw new Error('Ese hueco ya está ocupado por otro jugador');
+    }
+
+    const updatePayload: Partial<Record<SlotName, string | null>> = { [slot]: user.id };
+    for (const otherSlot of ALL_SLOTS) {
+      if (otherSlot !== slot && current[otherSlot] === user.id) {
+        updatePayload[otherSlot] = null;
+      }
+    }
 
     const { data, error } = await supabase
       .from('partidos')
-      .update({ [slot]: user.id })
+      .update(updatePayload)
       .eq('id', partidoId)
-      .is(slot, null)
       .select()
       .single();
 
