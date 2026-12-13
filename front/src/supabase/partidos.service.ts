@@ -4,6 +4,13 @@ export type SlotName = 'pareja1_jugador1' | 'pareja1_jugador2' | 'pareja2_jugado
 
 export type ResultadoEstado = 'pendiente_confirmacion' | 'confirmado' | 'rechazado';
 
+export interface PartidoPlayerProfile {
+  id: string;
+  name: string;
+  avatar_url?: string | null;
+  level?: number | null;
+}
+
 export interface PartidoRecord {
   id: string;
   localizacion: string;
@@ -26,6 +33,10 @@ export interface PartidoRecord {
   resultado_fecha_rechazo?: string | null;
   created_at?: string;
   updated_at?: string;
+  p1_j1?: PartidoPlayerProfile | null;
+  p1_j2?: PartidoPlayerProfile | null;
+  p2_j1?: PartidoPlayerProfile | null;
+  p2_j2?: PartidoPlayerProfile | null;
 }
 
 async function getAuthenticatedUser() {
@@ -162,7 +173,13 @@ export const partidosService = {
     const targetId = userId || (await getAuthenticatedUser()).id;
     const { data, error } = await supabase
       .from('partidos')
-      .select('*')
+      .select(`
+        *,
+        p1_j1:pareja1_jugador1(id, name, avatar_url, level),
+        p1_j2:pareja1_jugador2(id, name, avatar_url, level),
+        p2_j1:pareja2_jugador1(id, name, avatar_url, level),
+        p2_j2:pareja2_jugador2(id, name, avatar_url, level)
+      `)
       .or(
         `created_by.eq.${targetId},pareja1_jugador1.eq.${targetId},pareja1_jugador2.eq.${targetId},pareja2_jugador1.eq.${targetId},pareja2_jugador2.eq.${targetId}`
       )

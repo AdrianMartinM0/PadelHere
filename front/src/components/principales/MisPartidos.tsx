@@ -1,10 +1,8 @@
-import { WS_URL } from "../../api/apiClient";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { MapPin, Calendar, Clock, X, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { AuthContext } from "../../context/AuthContext";
-import { apiClient } from "../../api/apiClient";
-import { PartidoRecord } from "../../supabase/partidos.service";
+import { PartidoRecord, partidosService, SlotName } from "../../supabase/partidos.service";
 
 // ----------- MODAL COMPONENTS ----------------
 
@@ -371,7 +369,6 @@ const MisPartidos = () => {
   const [userCache, setUserCache] = useState<Record<string, UserProfile>>({});
   const [view, setView] = useState<"pendientes" | "pasados">("pendientes");
   const navigate = useNavigate();
-  const wsRef = useRef<WebSocket | null>(null);
 
   // Modal state
   const [modal, setModal] = useState<{
@@ -385,69 +382,32 @@ const MisPartidos = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fetchPartidosUsuario = async () => {
+    if (!userData?.id) return;
     setLoading(true);
     try {
-      const data: Partido[] = await apiClient.request<Partido[]>(
-        `/partido/usuario/${userData?.id}/mis-partidos`
-      );
-      // Ordena partidos por fecha y hora (más cercano primero)
-      const sortedData = data.sort((a, b) => getPartidoDate(a).getTime() - getPartidoDate(b).getTime());
+      const data = await partidosService.getMisPartidos(userData.id);
+      const sortedData = [...data].sort((a, b) => getPartidoDate(a).getTime() - getPartidoDate(b).getTime());
       setPartidos(sortedData);
-      const allIds = new Set<string>();
+
+      const newCache: Record<string, UserProfile> = {};
       sortedData.forEach((p) => {
-        [
-          p.pareja1_jugador1,
-          p.pareja1_jugador2,
-          p.pareja2_jugador1,
-          p.pareja2_jugador2,
-        ].forEach((slot) => {
-          if (slot && typeof slot === "string") allIds.add(slot);
+        [p.p1_j1, p.p1_j2, p.p2_j1, p.p2_j2].forEach((profile) => {
+          if (profile && profile.id) {
+            newCache[profile.id] = {
+              id: profile.id,
+              name: profile.name,
+              img_perfil: profile.avatar_url ?? undefined,
+              avatar_url: profile.avatar_url ?? undefined,
+            };
+          }
         });
       });
-      const idsToFetch = Array.from(allIds).filter((id) => !(id in userCache));
-      if (idsToFetch.length > 0) {
-        Promise.all(
-          idsToFetch.map((id) =>
-            apiClient.request<UserProfile>(`/usuario/${id}`)
-              .catch(() => null)
-          )
-        ).then((results) => {
-          const newCache: Record<string, UserProfile> = {};
-          results.forEach((res) => {
-            if (res && res.id) {
-              newCache[res.id] = res;
-            }
-          });
-          setUserCache((prev) => ({ ...prev, ...newCache }));
-        });
-      }
+      setUserCache((prev) => ({ ...prev, ...newCache }));
     } catch {
       setPartidos([]);
     }
     setLoading(false);
   };
-
-  useEffect(() => {
-    if (wsRef.current) return;
-    const ws = new WebSocket(`${WS_URL}/ws/partidos`);
-    wsRef.current = ws;
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.event === "new_player") {
-          fetchPartidosUsuario();
-        }
-      } catch {
-        /* noop */
-      }
-    };
-    ws.onclose = () => {
-      wsRef.current = null;
-    };
-    return () => {
-      ws.close();
-    };
-  }, []);
 
   useEffect(() => {
     if (!userData?.id) return;
@@ -464,16 +424,15 @@ const MisPartidos = () => {
         });
         return;
       }
-      await apiClient.request(`/partido/${partidoId}/join/${slot}?user_id=${userId}`, {
-        method: "POST"
-      });
+      await partidosService.joinSlot(partidoId, slot as SlotName);
+      await fetchPartidosUsuario();
     } catch {
       setModal({
         show: true,
         type: null,
       });
     }
-  }
+  };
 
   const handleLeave = async (partidoId: string, slot: string) => {
     try {
@@ -485,12 +444,8 @@ const MisPartidos = () => {
         });
         return;
       }
-      await apiClient.request(
-        `/partido/${partidoId}/leave/${slot}?user_id=${userId}`,
-        {
-          method: "POST",
-        }
-      );
+      await partidosService.leaveSlot(partidoId, slot as SlotName);
+      await fetchPartidosUsuario();
     } catch {
       setModal({
         show: true,
@@ -514,15 +469,9 @@ const MisPartidos = () => {
     if (!partidoId) return;
     setIsSubmitting(true);
     try {
-      await apiClient.request(
-        `/partido/${partidoId}/proponer-resultado?propuesto_por=${userData?.id}`,
-        {
-          method: "POST",
-          body: JSON.stringify(resultado),
-        }
-      );
+      await partidosService.proponerResultado(partidoId, resultado);
       setModal({ show: false });
-      fetchPartidosUsuario();
+      await fetchPartidosUsuario();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Error al proponer el resultado.";
       setModal((prev) => ({ ...prev, error: message }));
@@ -557,14 +506,9 @@ const MisPartidos = () => {
     if (!partidoId) return;
     setIsSubmitting(true);
     try {
-      await apiClient.request(
-        `/partido/${partidoId}/confirmar-resultado?user_id=${userData?.id}`,
-        {
-          method: "POST",
-        }
-      );
+      await partidosService.confirmarResultado(partidoId);
       setModal({ show: false });
-      fetchPartidosUsuario();
+      await fetchPartidosUsuario();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Error al confirmar el resultado.";
       setModal((prev) => ({ ...prev, error: message }));
@@ -579,14 +523,9 @@ const MisPartidos = () => {
     if (!partidoId) return;
     setIsSubmitting(true);
     try {
-      await apiClient.request(
-        `/partido/${partidoId}/rechazar-resultado?user_id=${userData?.id}`,
-        {
-          method: "POST",
-        }
-      );
+      await partidosService.rechazarResultado(partidoId);
       setModal({ show: false });
-      fetchPartidosUsuario();
+      await fetchPartidosUsuario();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Error al rechazar el resultado.";
       setModal((prev) => ({ ...prev, error: message }));
